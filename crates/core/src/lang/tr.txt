@@ -435,6 +435,7 @@ Where the numbers come from = Veri kaynakları
 Found: = Bulunan:
 Not on this PC. It knows the limits of all accounts you use in it = Bu bilgisayarda yüklü değil. Kullandığınız tüm hesapların limitlerini gösterir
 Reads what it writes down on this PC = Bu bilgisayara kaydettiği verileri okur
+Asks the Antigravity command for your limits = Limitleri Antigravity komutundan sorgular
 No limits in there = Limit bilgisi yok
 Something else = Diğer kaynak
 A JSON file or an https:// address = JSON dosyası veya https:// adresi

@@ -433,6 +433,7 @@ Where the numbers come from = Odkud brát data
 Found: = Nalezeno:
 Not on this PC. It knows the limits of all accounts you use in it = Není v tomto PC. Zná limity všech účtů, které v něm používáte
 Reads what it writes down on this PC = Čte to, co Codex zapisuje v tomto PC
+Asks the Antigravity command for your limits = Dotazuje se příkazu Antigravity na vaše limity
 No limits in there = Žádné limity tu nejsou
 Something else = Něco jiného
 A JSON file or an https:// address = Soubor JSON nebo adresa https://

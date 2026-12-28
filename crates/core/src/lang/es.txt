@@ -435,6 +435,7 @@ Where the numbers come from = De dónde tomar los datos
 Found: = Encontrado:
 Not on this PC. It knows the limits of all accounts you use in it = No está en este PC. Conoce los límites de todas las cuentas que usas en él
 Reads what it writes down on this PC = Lee lo que Codex escribe en este PC
+Asks the Antigravity command for your limits = Consulta al comando Antigravity tus límites
 No limits in there = No hay límites ahí
 Something else = Otra cosa
 A JSON file or an https:// address = Un archivo JSON o una dirección https://

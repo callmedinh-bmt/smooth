@@ -432,6 +432,7 @@ Where the numbers come from = Origine dei dati
 Found: = Trovato:
 Not on this PC. It knows the limits of all accounts you use in it = Non presente su questo PC. Conosce i limiti di tutti gli account usati al suo interno
 Reads what it writes down on this PC = Legge i dati salvati localmente su questo PC
+Asks the Antigravity command for your limits = Chiede i limiti al comando Antigravity
 No limits in there = Nessun limite trovato
 Something else = Altra fonte
 A JSON file or an https:// address = Un file JSON o un indirizzo https://

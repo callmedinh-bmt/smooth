@@ -386,6 +386,8 @@ pub struct Found {
     pub t3: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
+    /// The Antigravity command line is installed.
+    pub antigravity: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -426,9 +428,15 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let agy = antigravity_exe();
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, antigravity: agy.is_some(), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
+        }
+        if cfg.antigravity {
+            if let Some(exe) = agy {
+                all.extend(antigravity(&exe));
+            }
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
@@ -451,6 +459,57 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             link.send(Msg::Limits(all, found));
         }
     });
+}
+/// Where the Antigravity command line lives.
+fn antigravity_exe() -> Option<PathBuf> {
+    let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("agy").join("bin").join("agy.exe");
+    p.is_file().then_some(p)
+}
+/// Asks `agy usage` at most every five minutes, keeping the last good reading on error or empty output.
+fn antigravity(exe: &std::path::Path) -> Vec<Plan> {
+    static KEPT: Mutex<Option<(Instant, Vec<Plan>)>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((_, plans)) = kept.as_ref().filter(|(at, _)| at.elapsed().as_secs() < 290) {
+        return plans.clone();
+    }
+    let fresh = run_antigravity(exe).map(|out| usage::antigravity(&out, os::util::now())).unwrap_or_default();
+    let plans = if fresh.is_empty() { kept.as_ref().map(|(_, old)| old.clone()).unwrap_or_default() } else { fresh };
+    *kept = Some((Instant::now(), plans.clone()));
+    plans
+}
+fn run_antigravity(exe: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    let mut p = Command::new(exe).arg("usage").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let mut stdout = p.stdout.take()?;
+    let (tx, rx) = channel();
+    // Drain stdout concurrently so output larger than the pipe buffer cannot block the child.
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if stdout.read_to_end(&mut buf).is_ok() {
+            let _ = tx.send(buf);
+        }
+    });
+    let since = Instant::now();
+    let ok = loop {
+        if let Ok(Some(s)) = p.try_wait() {
+            break s.success();
+        }
+        if since.elapsed() > Duration::from_secs(30) {
+            let _ = p.kill();
+            let _ = p.wait();
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !ok {
+        return None;
+    }
+    // Bound the wait in case a grandchild process kept the stdout pipe open.
+    let buf = rx.recv_timeout(Duration::from_secs(2)).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
 }
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
@@ -536,4 +595,51 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempFile(PathBuf);
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn write_cmd(name: &str, body: &str) -> TempFile {
+        let p = std::env::temp_dir().join(format!("smooth_test_{}_{name}.cmd", std::process::id()));
+        std::fs::write(&p, body).unwrap();
+        TempFile(p)
+    }
+
+    #[test]
+    fn run_antigravity_handles_spawn_error_nonzero_exit_and_small_output() {
+        let missing = std::env::temp_dir().join("smooth_nonexistent_agy_99999.exe");
+        assert_eq!(run_antigravity(&missing), None);
+
+        let fail = write_cmd("fail", "@exit /b 1\r\n");
+        assert_eq!(run_antigravity(&fail.0), None);
+
+        let ok = write_cmd("ok", "@echo Gemini Models\tWeekly Limit Remaining\t64%%\t2027-01-03T05:50:20Z\r\n");
+        let out = run_antigravity(&ok.0).expect("small stdout should succeed");
+        assert!(out.contains("Gemini Models\tWeekly Limit Remaining\t64%"), "{out:?}");
+
+        // Cache keeps the last good reading within the 290s window even if a later call fails.
+        let cached = antigravity(&ok.0);
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].id, "antigravity-gemini");
+        assert_eq!(antigravity(&missing), cached);
+    }
+
+    #[test]
+    fn run_antigravity_does_not_deadlock_on_large_stdout() {
+        // Output ~100 KiB (> 64 KiB pipe buffer) and exit immediately.
+        let big = write_cmd("big", "@for /L %%i in (1,1,1200) do @echo Gemini Models\tWeekly Limit Remaining\t64%%\t2027-01-03T05:50:20Z ----padding----\r\n");
+        let start = Instant::now();
+        let out = run_antigravity(&big.0);
+        assert!(out.is_some(), "process with ~100 KiB stdout deadlocked/timed out after {:?}", start.elapsed());
+        assert!(out.unwrap().lines().count() >= 1200);
+    }
 }

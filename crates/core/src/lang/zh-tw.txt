@@ -435,6 +435,7 @@ Where the numbers come from = 用量資料來源
 Found: = 已找到：
 Not on this PC. It knows the limits of all accounts you use in it = 這台電腦上沒有。它能提供你在其中使用的所有帳號額度
 Reads what it writes down on this PC = 讀取它在這台電腦上寫入的紀錄
+Asks the Antigravity command for your limits = 透過 Antigravity 指令查詢額度
 No limits in there = 其中沒有額度資料
 Something else = 其他來源
 A JSON file or an https:// address = JSON 檔案或 https:// 網址

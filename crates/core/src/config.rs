@@ -123,6 +123,10 @@ impl Island {
         Island::Tray,
         Island::ShowDesktop,
     ];
+    /// Whether it sits at the right end of the bar. The apps are in the middle, the rest at the left end.
+    pub fn at_right(self) -> bool {
+        matches!(self, Island::Status | Island::Tray | Island::Pill | Island::ShowDesktop)
+    }
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -292,6 +296,8 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Ask the Antigravity command line.
+    pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -340,7 +346,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Ai, Apps, Status, Pill],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -392,7 +398,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, antigravity: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -557,5 +563,13 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn islands_know_their_side() {
+        let right = [Island::Status, Island::Tray, Island::Pill, Island::ShowDesktop];
+        for &island in Island::ALL {
+            assert_eq!(island.at_right(), right.contains(&island), "{island:?}");
+        }
+        assert_eq!(Island::ALL.iter().filter(|i| i.at_right()).count(), 4);
     }
 }

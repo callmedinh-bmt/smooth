@@ -435,6 +435,7 @@ Where the numbers come from = データの取得元
 Found: = 検出:
 Not on this PC. It knows the limits of all accounts you use in it = このPCにはありません。使用中の全アカウントの残量を取得できます
 Reads what it writes down on this PC = このPCに記録された内容を読み取ります
+Asks the Antigravity command for your limits = Antigravityコマンドで上限を取得します
 No limits in there = 利用枠の情報がありません
 Something else = その他
 A JSON file or an https:// address = JSONファイル、またはhttps://のアドレス

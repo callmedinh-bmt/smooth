@@ -436,6 +436,7 @@ Where the numbers come from = Nguồn dữ liệu
 Found: = Đã tìm thấy:
 Not on this PC. It knows the limits of all accounts you use in it = Không có trên PC này. Nó biết giới hạn của mọi tài khoản bạn dùng trong đó
 Reads what it writes down on this PC = Đọc dữ liệu nó lưu trên PC này
+Asks the Antigravity command for your limits = Hỏi lệnh Antigravity để lấy hạn mức của bạn
 No limits in there = Không có giới hạn trong đó
 Something else = Nguồn khác
 A JSON file or an https:// address = Tệp JSON hoặc địa chỉ https://

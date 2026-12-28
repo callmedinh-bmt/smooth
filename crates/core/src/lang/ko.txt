@@ -434,6 +434,7 @@ Where the numbers come from = 데이터 출처
 Found: = 찾은 항목:
 Not on this PC. It knows the limits of all accounts you use in it = 이 PC에 없습니다. 여기서 사용하는 모든 계정의 한도를 확인할 수 있습니다
 Reads what it writes down on this PC = 이 PC에 기록된 데이터를 읽습니다
+Asks the Antigravity command for your limits = Antigravity 명령으로 한도를 조회합니다
 No limits in there = 한도 정보가 없습니다
 Something else = 기타
 A JSON file or an https:// address = JSON 파일 또는 https:// 주소

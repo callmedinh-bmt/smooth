@@ -198,6 +198,34 @@ pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// What `agy usage` prints: group, limit, what remains and when it starts over, with tabs between.
+pub fn antigravity(out: &str, seen: i64) -> Vec<Plan> {
+    let mut plans: Vec<Plan> = vec![];
+    for line in out.lines() {
+        let mut cols = line.split('\t');
+        let (Some(group), Some(limit), Some(rem)) = (cols.next(), cols.next(), cols.next()) else { continue };
+        let Some(short) = group.split_whitespace().next() else { continue };
+        let length = match limit.trim() {
+            "Five Hour Limit Remaining" => 5 * 3600,
+            "Weekly Limit Remaining" => 7 * DAY,
+            _ => continue,
+        };
+        let Some(pct) = rem.trim().strip_suffix('%').and_then(|s| s.parse::<f32>().ok()).filter(|n| n.is_finite()) else { continue };
+        let used = (100.0 - pct.clamp(0.0, 100.0)).clamp(0.0, 100.0);
+        let resets_at = cols.next().map(str::trim).filter(|s| !s.is_empty()).and_then(|s| moment(&Value::String(s.into()))).unwrap_or(0);
+        let id = format!("antigravity-{}", short.to_lowercase());
+        let win = Window { label: String::new(), used, resets_at, length };
+        match plans.iter_mut().find(|p| p.id == id) {
+            Some(p) => p.windows.push(win),
+            None => plans.push(Plan { id, name: format!("Antigravity {}", crate::i18n::capital(short)), maker: "Antigravity".into(), windows: vec![win], seen, spare: 0 }),
+        }
+    }
+    for p in &mut plans {
+        p.windows.sort_by_key(|w| w.length);
+    }
+    plans
+}
+
 /// The last limits recorded in a Codex session file (one JSON object per line).
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
@@ -444,5 +472,130 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+    #[test]
+    fn reads_antigravity_sample() {
+        let out = concat!(
+            "Gemini Models\tWeekly Limit Remaining\t64%\t2027-01-03T05:50:20Z\n",
+            "Gemini Models\tFive Hour Limit Remaining\t100%\t2026-12-28T20:53:08Z\n",
+            "Claude and GPT models\tWeekly Limit Remaining\t0%\t2027-01-02T06:45:52Z\n",
+            "Claude and GPT models\tFive Hour Limit Remaining\tdisabled\n",
+        );
+        let plans = antigravity(out, 12345);
+        assert_eq!(plans.len(), 2);
+
+        let r_gem_w = Date::new(2027, 1, 3).days() * DAY + 5 * 3600 + 50 * 60 + 20;
+        let r_gem_5 = Date::new(2026, 12, 28).days() * DAY + 20 * 3600 + 53 * 60 + 8;
+        let r_cla_w = Date::new(2027, 1, 2).days() * DAY + 6 * 3600 + 45 * 60 + 52;
+
+        assert_eq!(
+            plans[0],
+            Plan {
+                id: "antigravity-gemini".into(),
+                name: "Antigravity Gemini".into(),
+                maker: "Antigravity".into(),
+                windows: vec![win(0.0, r_gem_5, 5 * 3600), win(36.0, r_gem_w, 7 * DAY)],
+                seen: 12345,
+                spare: 0,
+            }
+        );
+        assert_eq!(
+            plans[1],
+            Plan { id: "antigravity-claude".into(), name: "Antigravity Claude".into(), maker: "Antigravity".into(), windows: vec![win(100.0, r_cla_w, 7 * DAY)], seen: 12345, spare: 0 }
+        );
+    }
+    #[test]
+    fn antigravity_skips_invalid_lines_and_handles_edge_cases() {
+        assert!(antigravity("", 1).is_empty());
+        assert!(antigravity("   \n\t\t\r\n", 1).is_empty());
+        let out = concat!(
+            "\tWeekly Limit Remaining\t50%\t2027-01-03T00:00:00Z\r\n",
+            "   \tFive Hour Limit Remaining\t50%\t2027-01-03T00:00:00Z\r\n",
+            "OnlyOneCol\r\n",
+            "TwoCols\tWeekly Limit Remaining\r\n",
+            "Ghost Models\tFive Hour Limit Remaining\tdisabled\r\n",
+            "Ghost Models\tMonthly Limit Remaining\t50%\t2027-01-03T00:00:00Z\r\n",
+            "BadPct Models\tWeekly Limit Remaining\t50\t2027-01-03T00:00:00Z\r\n",
+            "BadPct Models\tWeekly Limit Remaining\t%\t2027-01-03T00:00:00Z\r\n",
+            "BadPct Models\tWeekly Limit Remaining\tabc%\t2027-01-03T00:00:00Z\r\n",
+            "Alpha Models\tWeekly Limit Remaining\t150%\tnot-a-date\r\n",
+            "Beta Models\tFive Hour Limit Remaining\t25%\r\n",
+            "Alpha Models\tFive Hour Limit Remaining\t0%\t1970-01-01T00:01:00Z\r\n",
+        );
+        let plans = antigravity(out, 99);
+        assert_eq!(plans.len(), 2, "{plans:?}");
+        assert_eq!((plans[0].id.as_str(), plans[0].name.as_str()), ("antigravity-alpha", "Antigravity Alpha"));
+        assert_eq!(plans[0].windows, [win(100.0, 60, 5 * 3600), win(0.0, 0, 7 * DAY)]);
+        assert_eq!((plans[1].id.as_str(), plans[1].name.as_str()), ("antigravity-beta", "Antigravity Beta"));
+        assert_eq!(plans[1].windows, [win(75.0, 0, 5 * 3600)]);
+    }
+    #[test]
+    fn antigravity_never_panics_and_keeps_invariants() {
+        for weird in [
+            "🔥\tWeekly Limit Remaining\t50%\t2027-01-01T00:00:00Z",
+            "Tiếng Việt\tFive Hour Limit Remaining\t100%\tąęśćżźółnń",
+            "\t\t\t\t\t",
+            "A\tWeekly\t99999999999999999999999999%\t9999-99-99T99:99:99Z",
+            "Łódź Models\tFive Hour Limit Remaining\t-10%\t",
+        ] {
+            let _ = antigravity(weird, 0);
+        }
+        let mut seed = 0x5eed_cafe_1234_5678u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed >> 32
+        };
+        let groups = ["Gemini Models", "Claude and GPT models", "OpenAI Codex", "", "   ", "Łódź Models"];
+        let limits = ["Five Hour Limit Remaining", "Weekly Limit Remaining", "Monthly Limit Remaining", "Other"];
+        let vals = ["0%", "37%", "100%", "140%", "disabled", "N/A", "50", "%", ""];
+        let resets = ["2027-01-03T05:50:20Z", "1970-01-02T00:00:00Z", "bad", ""];
+        for case in 0..80 {
+            let mut out = String::from("Gemini Models\tWeekly Limit Remaining\t50%\t2027-01-03T05:50:20Z\n");
+            let lines = (next() % 12) as usize;
+            for _ in 0..lines {
+                let g = groups[(next() as usize) % groups.len()];
+                let l = limits[(next() as usize) % limits.len()];
+                let v = vals[(next() as usize) % vals.len()];
+                let r = resets[(next() as usize) % resets.len()];
+                match next() % 5 {
+                    0 => out.push_str(&format!("{g}\t{l}\t{v}\t{r}\n")),
+                    1 => out.push_str(&format!("{g}\t{l}\t{v}\r\n")),
+                    2 => out.push_str(&format!("{g}\t{l}\n")),
+                    3 => out.push_str("garbage\n"),
+                    _ => out.push_str(&format!("{g}\t{l}\t{v}\t{r}\textra\n")),
+                }
+            }
+            let seen = 1000 + case as i64;
+            let plans = antigravity(&out, seen);
+            assert!(!plans.is_empty(), "seed case {case} had a valid Gemini line");
+            for p in &plans {
+                assert_eq!((p.maker.as_str(), p.spare, p.seen), ("Antigravity", 0, seen));
+                assert!(p.id.starts_with("antigravity-") && p.id.len() > "antigravity-".len());
+                assert_eq!(p.id, p.id.to_lowercase());
+                assert!(p.name.starts_with("Antigravity ") && p.name.len() > "Antigravity ".len());
+                assert!(!p.windows.is_empty());
+                assert!(p.windows.windows(2).all(|w| w[0].length <= w[1].length), "{p:?}");
+                for w in &p.windows {
+                    assert!(w.label.is_empty());
+                    assert!((0.0..=100.0).contains(&w.used), "{w:?}");
+                    assert!(w.length == 5 * 3600 || w.length == 7 * DAY, "{w:?}");
+                    assert!(w.resets_at >= 0, "{w:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn antigravity_handles_non_finite_fractional_and_timezone_offsets() {
+        let out = concat!(
+            "  Gemini Models  \tWeekly Limit Remaining\t64.5%\t2027-01-03T12:50:20+07:00\n",
+            "BadNan Models\tWeekly Limit Remaining\tNaN%\t2027-01-03T05:50:20Z\n",
+            "BadInf Models\tWeekly Limit Remaining\tinf%\t2027-01-03T05:50:20Z\n",
+            "BadNegInf Models\tFive Hour Limit Remaining\t-inf%\t2027-01-03T05:50:20Z\n",
+        );
+        let plans = antigravity(out, 42);
+        assert_eq!(plans.len(), 1, "{plans:?}");
+        let expected_reset = Date::new(2027, 1, 3).days() * DAY + 5 * 3600 + 50 * 60 + 20;
+        assert_eq!(plans[0].id, "antigravity-gemini");
+        assert_eq!(plans[0].windows, [win(35.5, expected_reset, 7 * DAY)]);
     }
 }

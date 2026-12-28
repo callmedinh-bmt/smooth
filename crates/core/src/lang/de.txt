@@ -433,6 +433,7 @@ Where the numbers come from = Datenquelle
 Found: = Gefunden:
 Not on this PC. It knows the limits of all accounts you use in it = Auf diesem PC nicht gefunden. Kennt die Limits aller genutzten Konten
 Reads what it writes down on this PC = Liest lokal gespeicherte Daten auf diesem PC
+Asks the Antigravity command for your limits = Fragt den Antigravity-Befehl nach Ihren Limits
 No limits in there = Keine Limits enthalten
 Something else = Eigene Quelle
 A JSON file or an https:// address = Eine JSON-Datei oder https://-Adresse

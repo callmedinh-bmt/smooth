@@ -1,4 +1,4 @@
-//! Where the islands go: side by side, the whole row in the middle of the screen.
+//! Where the islands go: three groups — at the left edge, in the middle of the screen, and at the right edge.
 
 use crate::{rect, Rect};
 
@@ -27,28 +27,55 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// Three groups: one against the left edge, one in the middle of the screen, one against the right edge.
+pub fn sides<K: Copy>(left: &[Item<K>], centre: &[Item<K>], right: &[Item<K>], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let group_w = |g: &[Item<K>]| if g.is_empty() { 0.0 } else { g.iter().map(|i| i.w).sum::<f32>() + gap * (g.len() - 1) as f32 };
+    let (lw, cw, rw) = (group_w(left), group_w(centre), group_w(right));
+    let lx = margin;
+    let rx = (width - margin - rw).floor();
+    let left_end = if left.is_empty() { margin - gap } else { lx + lw };
+    let right_start = if right.is_empty() { width - margin + gap } else { rx };
+    let min_cx = left_end + gap;
+    let max_cx = (right_start - gap - cw).max(min_cx);
+    let cx = ((width - cw) / 2.0).round().clamp(min_cx, max_cx);
+    let mut out = Vec::with_capacity(left.len() + centre.len() + right.len());
+    let mut push = |g: &[Item<K>], mut x: f32| {
+        for i in g {
+            out.push(Placed { kind: i.kind, x, w: i.w });
+            x += i.w + gap;
+        }
+    };
+    push(left, lx);
+    push(centre, cx);
+    push(right, rx);
+    out
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
-/// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
+/// point of it stays where it was: 0 is the left edge, 1 the right one. Neighbours move only when
+/// pushed; who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
     let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
     let (old, last) = (row[at], (width - margin - w).max(margin));
     let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
     let mut out = vec![new];
-    let mut x = new.x;
+    let mut edge = new.x;
     for p in row[..at].iter().rev() {
-        x -= gap + p.w;
-        if x < margin {
+        let px = p.x.min(edge - gap - p.w);
+        if px < margin {
             break;
         }
-        out.insert(0, Placed { x, ..*p });
+        out.insert(0, Placed { x: px, ..*p });
+        edge = px;
     }
-    let mut x = new.x + new.w + gap;
+    let mut edge = new.x + new.w;
     for p in &row[at + 1..] {
-        if x + p.w > width - margin {
+        let px = p.x.max(edge + gap);
+        if px + p.w > width - margin {
             break;
         }
-        out.push(Placed { x, ..*p });
-        x += p.w + gap;
+        out.push(Placed { x: px, ..*p });
+        edge = px + p.w;
     }
     out
 }
@@ -182,5 +209,185 @@ mod tests {
         assert_eq!(b, (400, 420, 1120, 660));
         assert!(b.2 < 1920 && b.3 < 1080);
         assert_eq!(input_bounds(&[(-40, 1030, 2000, 1120, 18)], 1920, 1080), (0, 1030, 1920, 50));
+    }
+    #[test]
+    fn sides_places_three_groups_at_edges_and_middle() {
+        let left = [it('a', 80.0), it('b', 100.0)];
+        let centre = [it('c', 220.0), it('d', 80.0)];
+        let right = [it('e', 120.0), it('f', 180.0)];
+        let p = sides(&left, &centre, &right, 1920.0, 8.0, 8.0);
+        assert_eq!(p.iter().map(|x| x.kind).collect::<String>(), "abcdef");
+        assert_eq!(p[0].x, 8.0);
+        assert!(even(&p[..2]) && even(&p[2..4]) && even(&p[4..6]), "{p:?}");
+        let centre_mid = (p[2].x + p[3].x + p[3].w) / 2.0;
+        assert!((centre_mid - 960.0).abs() <= 1.0, "{p:?}");
+        let right_end = p[5].x + p[5].w;
+        assert!((right_end - (1920.0 - 8.0)).abs() <= 1.0, "{p:?}");
+        assert!(p[1].x + p[1].w + 8.0 <= p[2].x && p[3].x + p[3].w + 8.0 <= p[4].x);
+
+        // Empty groups are valid.
+        assert!(sides::<char>(&[], &[], &[], 1920.0, 8.0, 8.0).is_empty());
+        let only_l = sides(&left, &[], &[], 1920.0, 8.0, 8.0);
+        assert_eq!((only_l.len(), only_l[0].x), (2, 8.0));
+        assert!(even(&only_l));
+        let only_c = sides(&[], &centre, &[], 1920.0, 8.0, 8.0);
+        assert_eq!(only_c.len(), 2);
+        assert!(((only_c[0].x + only_c[1].x + only_c[1].w) / 2.0 - 960.0).abs() <= 1.0);
+        let only_r = sides(&[], &[], &right, 1920.0, 8.0, 8.0);
+        assert_eq!(only_r.len(), 2);
+        assert!((only_r[1].x + only_r[1].w - 1912.0).abs() <= 1.0);
+        let edges = sides(&left, &[], &right, 1920.0, 8.0, 8.0);
+        assert_eq!(edges.iter().map(|x| x.kind).collect::<String>(), "abef");
+        assert_eq!(edges[0].x, 8.0);
+        assert!((edges[3].x + edges[3].w - 1912.0).abs() <= 1.0);
+    }
+    #[test]
+    fn sides_nudges_centre_only_when_edges_crowd_it() {
+        // Heavy left pushes centre to the right just enough to keep `gap`.
+        let p = sides(&[it('l', 520.0)], &[it('c', 200.0)], &[it('r', 150.0)], 1000.0, 8.0, 8.0);
+        assert_eq!(p.iter().map(|x| x.kind).collect::<String>(), "lcr");
+        assert_eq!(p[0].x, 8.0);
+        assert!((p[2].x + p[2].w - 992.0).abs() <= 1.0);
+        assert!((p[1].x - (p[0].x + p[0].w + 8.0)).abs() <= 1.0, "nudged right just enough: {p:?}");
+        assert!(p[1].x + p[1].w + 8.0 <= p[2].x + 1e-3, "{p:?}");
+
+        // Heavy right pushes centre to the left just enough to keep `gap`.
+        let p = sides(&[it('l', 150.0)], &[it('c', 200.0)], &[it('r', 520.0)], 1000.0, 8.0, 8.0);
+        assert_eq!(p[0].x, 8.0);
+        assert!((p[2].x + p[2].w - 992.0).abs() <= 1.0);
+        assert!((p[1].x + p[1].w + 8.0 - p[2].x).abs() <= 1.0, "nudged left just enough: {p:?}");
+        assert!(p[0].x + p[0].w + 8.0 <= p[1].x + 1e-3, "{p:?}");
+    }
+    #[test]
+    fn sides_invariants_across_sizes_and_random_inputs() {
+        let mut seed = 0x1a2b_3c4d_5e6f_7788u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed >> 32
+        };
+        let widths = [800.0, 1080.0, 1366.0, 1536.4, 1920.0, 2560.0];
+        for case in 0..120 {
+            let width = widths[case % widths.len()];
+            let gap = [4.0, 8.0, 12.0][(next() as usize) % 3];
+            let margin = [0.0, 8.0, 16.0][(next() as usize) % 3];
+            let mut mk = |base: usize, max_n: usize, max_w: u64| -> Vec<Item<usize>> {
+                let n = (next() as usize) % (max_n + 1);
+                (0..n).map(|i| Item { kind: base + i, w: (20 + next() % max_w) as f32 }).collect()
+            };
+            let left = mk(0, 4, 120);
+            let centre = mk(10, 3, 120);
+            let right = mk(20, 4, 120);
+            let group_w = |g: &[Item<usize>]| if g.is_empty() { 0.0 } else { g.iter().map(|i| i.w).sum::<f32>() + gap * (g.len() - 1) as f32 };
+            let non_empty = [!left.is_empty(), !centre.is_empty(), !right.is_empty()].into_iter().filter(|b| *b).count();
+            let needed = group_w(&left) + group_w(&centre) + group_w(&right) + gap * non_empty.saturating_sub(1) as f32;
+            if needed > width - 2.0 * margin {
+                continue;
+            }
+            let p = sides(&left, &centre, &right, width, gap, margin);
+            let expected: Vec<usize> = left.iter().chain(&centre).chain(&right).map(|i| i.kind).collect();
+            assert_eq!(p.iter().map(|x| x.kind).collect::<Vec<_>>(), expected);
+            if p.is_empty() {
+                continue;
+            }
+            for w in p.windows(2) {
+                assert!(w[0].x + w[0].w + gap <= w[1].x + 1e-2, "overlap on {width}: {p:?}");
+            }
+            assert!(p[0].x >= margin - 1e-2 && p.last().unwrap().x + p.last().unwrap().w <= width - margin + 1.0, "{p:?}");
+            if !left.is_empty() {
+                assert!((p[0].x - margin).abs() <= 1e-2, "{p:?}");
+                assert!(p[..left.len()].windows(2).all(|w| (w[1].x - w[0].x - w[0].w - gap).abs() < 1e-2));
+            }
+            if !right.is_empty() {
+                let rs = left.len() + centre.len();
+                let last = p.last().unwrap();
+                assert!((last.x + last.w - (width - margin)).abs() <= 1.0, "{p:?}");
+                assert!(p[rs..].windows(2).all(|w| (w[1].x - w[0].x - w[0].w - gap).abs() < 1e-2));
+            }
+            if !centre.is_empty() {
+                let cs = left.len();
+                let ce = cs + centre.len();
+                assert!(p[cs..ce].windows(2).all(|w| (w[1].x - w[0].x - w[0].w - gap).abs() < 1e-2));
+                let cw = group_w(&centre);
+                let ideal = ((width - cw) / 2.0).round();
+                let left_end = if left.is_empty() { margin - gap } else { p[cs - 1].x + p[cs - 1].w };
+                let right_start = if right.is_empty() { width - margin + gap } else { p[ce].x };
+                if left_end + gap <= ideal && ideal + cw + gap <= right_start {
+                    assert!((p[cs].x - ideal).abs() <= 1.0, "centre should stay centred: {p:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn grow_leaves_distant_groups_in_place() {
+        let base = vec![Placed { kind: 'l', x: 8.0, w: 100.0 }, Placed { kind: 'c', x: 900.0, w: 120.0 }, Placed { kind: 'r', x: 1712.0, w: 200.0 }];
+        // Growing the centre without touching edges must not pull them inward.
+        let p = grow(&base, 'c', 300.0, 0.5, 1920.0, 8.0, 8.0);
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[0], base[0], "left group stays at the left edge");
+        assert_eq!(p[2], base[2], "right group stays at the right edge");
+        assert_eq!(p[1], Placed { kind: 'c', x: 810.0, w: 300.0 });
+
+        // Growing the right island to collide with centre pushes centre, not the distant left.
+        let p = grow(&base, 'r', 950.0, 1.0, 1920.0, 8.0, 8.0);
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[2], Placed { kind: 'r', x: 962.0, w: 950.0 });
+        assert_eq!(p[1], Placed { kind: 'c', x: 962.0 - 8.0 - 120.0, w: 120.0 });
+        assert_eq!(p[0], base[0], "distant left group is not pulled");
+
+        // Growing the left island to collide with centre pushes centre, not the distant right.
+        let p = grow(&base, 'l', 950.0, 0.0, 1920.0, 8.0, 8.0);
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[0], Placed { kind: 'l', x: 8.0, w: 950.0 });
+        assert_eq!(p[1], Placed { kind: 'c', x: 8.0 + 950.0 + 8.0, w: 120.0 });
+        assert_eq!(p[2], base[2], "distant right group is not pulled");
+
+        // Property check with deterministic PRNG: never overlaps, stays on screen, never pulls items toward `who`.
+        let mut seed = 0x9988_7766_5544_3322u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed >> 32
+        };
+        for width in [800.0, 1366.0, 1920.0] {
+            for _ in 0..30 {
+                let mut x = 8.0;
+                let mut items = vec![];
+                for k in 0..5usize {
+                    let w = (40 + next() % 100) as f32;
+                    let extra = (next() % 180) as f32;
+                    if x + extra + w > width - 8.0 {
+                        break;
+                    }
+                    if k > 0 {
+                        x += extra;
+                    }
+                    items.push(Placed { kind: k, x, w });
+                    x += w + 8.0;
+                }
+                if items.is_empty() {
+                    continue;
+                }
+                let at = (next() as usize) % items.len();
+                let who = items[at].kind;
+                let max_w = (width as u64).saturating_sub(16).max(60);
+                let new_w = (60 + next() % (max_w - 60 + 1)) as f32;
+                let hold = [0.0, 0.5, 1.0][(next() as usize) % 3];
+                let res = grow(&items, who, new_w, hold, width, 8.0, 8.0);
+                let g = res.iter().find(|p| p.kind == who).unwrap();
+                assert_eq!(g.w, new_w);
+                assert!(g.x >= 8.0 - 1e-2 && g.x + g.w <= width - 8.0 + 1e-2, "{res:?}");
+                for w in res.windows(2) {
+                    assert!(w[0].x + w[0].w + 8.0 <= w[1].x + 1e-2, "overlap: {res:?}");
+                    assert!(w[0].kind < w[1].kind, "order preserved: {res:?}");
+                }
+                for p in &res {
+                    let orig = items.iter().find(|o| o.kind == p.kind).unwrap();
+                    if p.kind < who {
+                        assert!(p.x <= orig.x + 1e-2, "left item pulled right: {orig:?} -> {p:?}");
+                    } else if p.kind > who {
+                        assert!(p.x >= orig.x - 1e-2, "right item pulled left: {orig:?} -> {p:?}");
+                    }
+                }
+            }
+        }
     }
 }

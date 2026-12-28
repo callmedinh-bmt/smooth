@@ -432,6 +432,7 @@ Where the numbers come from = Источники данных
 Found: = Найдено:
 Not on this PC. It knows the limits of all accounts you use in it = Не найден на этом ПК. Знает лимиты всех используемых в нём аккаунтов
 Reads what it writes down on this PC = Читает данные, сохранённые на этом ПК
+Asks the Antigravity command for your limits = Запрашивает лимиты у команды Antigravity
 No limits in there = Лимиты не найдены
 Something else = Другой источник
 A JSON file or an https:// address = JSON-файл или адрес https://

@@ -433,6 +433,7 @@ Where the numbers come from = Honnan származnak a számok
 Found: = Találat:
 Not on this PC. It knows the limits of all accounts you use in it = Nincs ezen a gépen. Ismeri minden benne használt fiókod korlátait
 Reads what it writes down on this PC = Azt olvassa, amit ezen a gépen feljegyez
+Asks the Antigravity command for your limits = Az Antigravity parancstól kérdezi le a limiteket
 No limits in there = Nincsenek benne korlátok
 Something else = Valami más
 A JSON file or an https:// address = JSON-fájl vagy https:// cím
