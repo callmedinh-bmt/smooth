@@ -232,6 +232,7 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    SpeedTest,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -345,6 +346,15 @@ pub enum Pill {
     Idle,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum SpeedTest {
+    #[default]
+    Idle,
+    Running,
+    Done(os::web::Speed),
+    Failed,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -387,6 +397,7 @@ pub struct State {
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
+    pub speed_test: SpeedTest,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
@@ -476,6 +487,7 @@ impl State {
             cpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
+            speed_test: SpeedTest::Idle,
             notes: vec![],
             notes_denied: false,
             toast: None,

@@ -573,6 +573,8 @@ impl App {
                         Some(Island::Cpu) => Some(false),
                         _ => None,
                     },
+                    cpu: widget == Some(Island::Cpu),
+                    memory: widget == Some(Island::Memory),
                 };
                 let _ = self.to.stats.send(ask);
             }
@@ -1014,6 +1016,13 @@ impl App {
                 if let Some(t) = top {
                     st.top = t;
                 }
+                self.dirty |= topic::STATS;
+            }
+            Msg::Speed(s) => {
+                st.speed_test = match s {
+                    Some(v) => SpeedTest::Done(v),
+                    None => SpeedTest::Failed,
+                };
                 self.dirty |= topic::STATS;
             }
             Msg::Copied(c) => self.copied(c),

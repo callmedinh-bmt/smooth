@@ -11,7 +11,8 @@ use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
-const TOP: usize = 6;
+const DISK_ROW: f32 = 86.0;
+const TOP: usize = 4;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -27,9 +28,25 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Memory => {
+                let extra = st.stats.memory.as_ref().map_or(0.0, memory_card_h);
+                (340.0, (PAD * 2.0 + 30.0 + 92.0 + extra + 34.0 + TOP as f32 * 38.0).min(max))
+            }
+            Island::Cpu => {
+                let extra = st.stats.gpu.as_ref().map_or(0.0, gpu_card_h);
+                (340.0, (PAD * 2.0 + 30.0 + 92.0 + extra + 34.0 + TOP as f32 * 38.0).min(max))
+            }
+            Island::Network => {
+                let extra = match st.speed_test {
+                    SpeedTest::Idle | SpeedTest::Running => 52.0,
+                    SpeedTest::Done(_) | SpeedTest::Failed => 86.0,
+                };
+                (340.0, (PAD * 2.0 + 30.0 + 150.0 + 66.0 + extra).min(max))
+            }
+            Island::Disk => {
+                let rows: f32 = if st.stats.disks.is_empty() { 72.0 } else { st.stats.disks.len() as f32 * DISK_ROW };
+                (330.0, (PAD * 2.0 + 34.0 + rows + 40.0).min(max))
+            }
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -73,6 +90,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
             title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, v, tr("in use"));
+            if let Some(m) = &s.memory {
+                memory_card(ui, &mut a, m);
+            }
             top(ui, a, true);
         }
         Island::Cpu => {
@@ -81,12 +101,21 @@ pub fn draw(ui: &mut Ui, w: &What) {
             a.cut_top(12.0);
             ui.card(r);
             r = r.inset(14.0, 12.0);
-            ui.text(&percent(st.stats.cpu), r.cut_left(86.0), 26.0, 600, c.text);
+            let mut left = r.cut_left(86.0);
+            if let Some(mhz) = st.stats.cpu_mhz.filter(|&m| m > 0) {
+                ui.text(&percent(st.stats.cpu), left.cut_top(34.0), 26.0, 600, c.text);
+                ui.text(&ghz(mhz), left, 12.0, 400, c.dim);
+            } else {
+                ui.text(&percent(st.stats.cpu), left, 26.0, 600, c.text);
+            }
             let mut h: Vec<f32> = st.cpu.iter().copied().collect();
             while h.len() < 60 {
                 h.insert(0, 0.0);
             }
             ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
+            if let Some(gpu) = &st.stats.gpu {
+                gpu_card(ui, &mut a, gpu);
+            }
             top(ui, a, false);
         }
         Island::Network => {
@@ -103,24 +132,34 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
             }
             ui.right(&speed(peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
+            let row = a.cut_top(66.0);
+            for (r, (l, v, col)) in row.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
                 ui.card(r);
                 ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
                 ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
                 ui.text(&speed(v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
             }
+            a.cut_top(12.0);
+            speed_card(ui, a);
         }
         Island::Disk => {
             title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
             for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
+                let r = a.cut_top(DISK_ROW).inset(0.0, 4.0);
+                if r.h < 20.0 {
+                    break;
+                }
                 ui.card(r);
                 let mut q = r.inset(14.0, 11.0);
                 let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
                 let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
+                let right = tr("{} active").replace("{}", &percent(d.busy));
+                let rw_w = ui.p.measure(&right, 12.0, 400) + 6.0;
+                ui.right(&right, t.cut_right(rw_w), 12.0, 400, c.dim);
                 ui.text(&name, t, 13.0, 600, c.text);
+                let line = format!("{} {} · {} {} · {}", tr("Read"), speed(d.read), tr("Write"), speed(d.write), tr("{} free").replace("{}", &bytes(d.free)));
+                ui.text(&line, q.cut_top(18.0), 11.5, 400, c.dim);
                 let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
                 let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
                 ui.p.fill(b, 3.5, c.track);
@@ -128,7 +167,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
             }
             a.cut_top(6.0);
-            ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            if a.h >= 34.0 {
+                ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            }
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
@@ -180,11 +221,167 @@ fn share(v: f32) -> String {
     let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
     smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
 }
+fn ghz(mhz: u32) -> String {
+    let s = format!("{:.2}", mhz as f64 / 1000.0);
+    format!("{} GHz", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
+}
+
+fn gpu_cells(g: &smooth_platform::stats::Gpu) -> Vec<(String, &'static str)> {
+    let mut cells = vec![(percent(g.load), tr("in use"))];
+    if let Some(t) = g.temperature {
+        cells.push((format!("{t:.0} °C"), ""));
+    }
+    if let Some(m) = g.mhz.filter(|&m| m > 0) {
+        cells.push((format!("{m} MHz"), ""));
+    }
+    if g.vram_total > 0 {
+        cells.push((format!("{} / {}", bytes(g.vram_used), bytes(g.vram_total)), "VRAM"));
+    }
+    cells
+}
+
+fn gpu_card_h(g: &smooth_platform::stats::Gpu) -> f32 {
+    let rows = gpu_cells(g).len().div_ceil(2) as f32;
+    20.0 + 22.0 + rows * 22.0 + 12.0
+}
+
+fn gpu_card(ui: &mut Ui, a: &mut Rect, g: &smooth_platform::stats::Gpu) {
+    let c = ui.c;
+    let cells = gpu_cells(g);
+    let rows = cells.len().div_ceil(2) as f32;
+    let r = a.cut_top(20.0 + 22.0 + rows * 22.0);
+    a.cut_top(12.0);
+    ui.card(r);
+    let mut q = r.inset(14.0, 10.0);
+    let heading = if g.name.is_empty() { "GPU".to_string() } else { format!("GPU · {}", g.name) };
+    ui.text(&heading, q.cut_top(22.0), 12.5, 600, c.text);
+    for pair in cells.chunks(2) {
+        let row = q.cut_top(22.0);
+        for (cell, (val, suffix)) in row.columns(2, 12.0).into_iter().zip(pair) {
+            ui.text(val, cell, 12.5, 600, c.text);
+            if !suffix.is_empty() {
+                let w = ui.p.measure(val, 12.5, 600) + 4.0;
+                if w < cell.w {
+                    ui.text(suffix, rect(cell.x + w, cell.y, cell.w - w, cell.h), 12.0, 400, c.dim);
+                }
+            }
+        }
+    }
+}
+
+fn memory_cells(m: &smooth_platform::stats::Memory) -> Vec<(&'static str, String)> {
+    let mut cells = vec![];
+    if m.available > 0 {
+        cells.push((tr("Available"), bytes(m.available)));
+    }
+    if let Some(v) = m.compressed {
+        cells.push((tr("Compressed"), bytes(v)));
+    }
+    if m.commit_limit > 0 {
+        cells.push((tr("Committed"), format!("{} / {}", bytes(m.committed), bytes(m.commit_limit))));
+    }
+    if m.cached > 0 {
+        cells.push((tr("Cached"), bytes(m.cached)));
+    }
+    if m.paged > 0 {
+        cells.push((tr("Paged pool"), bytes(m.paged)));
+    }
+    if m.nonpaged > 0 {
+        cells.push((tr("Non-paged pool"), bytes(m.nonpaged)));
+    }
+    if m.modules.mts > 0 {
+        cells.push((tr("Speed"), format!("{} MT/s", m.modules.mts)));
+    }
+    if m.modules.slots > 0 {
+        let slots = tr("{} of {}").replacen("{}", &m.modules.used.to_string(), 1).replacen("{}", &m.modules.slots.to_string(), 1);
+        cells.push((tr("Slots used"), slots));
+    }
+    if let Some(v) = m.reserved {
+        cells.push((tr("Hardware reserved"), bytes(v)));
+    }
+    cells
+}
+
+fn memory_card_h(m: &smooth_platform::stats::Memory) -> f32 {
+    let n = memory_cells(m).len();
+    if n == 0 {
+        return 0.0;
+    }
+    20.0 + n.div_ceil(2) as f32 * 38.0 + 12.0
+}
+
+fn memory_card(ui: &mut Ui, a: &mut Rect, m: &smooth_platform::stats::Memory) {
+    let c = ui.c;
+    let cells = memory_cells(m);
+    if cells.is_empty() {
+        return;
+    }
+    let rows = cells.len().div_ceil(2) as f32;
+    let r = a.cut_top(20.0 + rows * 38.0);
+    a.cut_top(12.0);
+    ui.card(r);
+    let mut q = r.inset(14.0, 10.0);
+    for pair in cells.chunks(2) {
+        let row = q.cut_top(38.0);
+        for (cell, (label, val)) in row.columns(2, 12.0).into_iter().zip(pair) {
+            ui.text(label, rect(cell.x, cell.y, cell.w, 16.0), 11.5, 400, c.dim);
+            ui.text(val, rect(cell.x, cell.y + 15.0, cell.w, 19.0), 12.5, 600, c.text);
+        }
+    }
+}
+
+fn speed_card(ui: &mut Ui, mut a: Rect) {
+    let c = ui.c;
+    match ui.st.speed_test {
+        SpeedTest::Idle => {
+            if a.h >= 40.0 {
+                ui.button(a.cut_top(40.0), Some(g::SPEED), tr("Test speed"), Kind::Normal, Act::SpeedTest);
+            }
+        }
+        SpeedTest::Running => {
+            if a.h >= 40.0 {
+                let r = a.cut_top(40.0);
+                ui.p.fill(r, 14.0, c.track);
+                ui.center(tr("Testing…"), r, 13.0, 600, c.dim);
+            }
+        }
+        SpeedTest::Done(s) => {
+            if a.h >= 74.0 {
+                let r = a.cut_top(74.0);
+                ui.card(r);
+                let mut q = r.inset(14.0, 10.0);
+                let line = format!("Ping {:.0} ms · ↓ {:.0} Mbps · ↑ {:.0} Mbps", s.ping_ms, s.down_mbps, s.up_mbps);
+                ui.center(&line, q.cut_top(22.0), 12.5, 600, c.text);
+                q.cut_top(4.0);
+                ui.button(q.cut_top(28.0), None, tr("Test again"), Kind::Normal, Act::SpeedTest);
+            }
+        }
+        SpeedTest::Failed => {
+            if a.h >= 74.0 {
+                let r = a.cut_top(74.0);
+                ui.card(r);
+                let mut q = r.inset(14.0, 10.0);
+                ui.center(tr("The test did not get through"), q.cut_top(22.0), 12.5, 400, c.dim);
+                q.cut_top(4.0);
+                ui.button(q.cut_top(28.0), None, tr("Test again"), Kind::Normal, Act::SpeedTest);
+            }
+        }
+    }
+}
+
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
+    if a.h < 28.0 {
+        return;
+    }
+    let fit = ((a.h - 34.0) / 38.0).floor().max(0.0) as usize;
+    let n = TOP.min(fit);
+    if n == 0 {
+        return;
+    }
     ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
-    for p in st.top.iter().take(TOP) {
+    for p in st.top.iter().take(n) {
         let mut r = a.cut_top(38.0);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);

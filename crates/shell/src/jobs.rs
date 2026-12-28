@@ -35,6 +35,7 @@ pub enum Msg {
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
+    Speed(Option<os::web::Speed>),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
@@ -199,6 +200,8 @@ pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
     pub top: Option<bool>,
+    pub cpu: bool,
+    pub memory: bool,
 }
 
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
@@ -211,7 +214,10 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
+            let mut now = s.sample(ask.disks, ask.disk_activity);
+            if ask.cpu || ask.memory {
+                s.details(&mut now, ask.cpu, ask.memory);
+            }
             let list = match ask.top {
                 Some(m) => Some(s.top(6, m)),
                 None => {
@@ -223,6 +229,13 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
         }
     });
     tx
+}
+
+pub fn speed_test(link: &Link) {
+    let link = link.clone();
+    thread("speed test", move || {
+        link.send(Msg::Speed(os::web::speed_test().ok()));
+    });
 }
 
 static APPS: AtomicU64 = AtomicU64::new(0);

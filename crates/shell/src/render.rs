@@ -612,8 +612,30 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
-    let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    const MB: u64 = 1 << 20;
+    let disk = |letter, label: &str, free, total, busy, read, write| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy, read, write };
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23, 4.2 * MB as f64, 1.0 * MB as f64), disk('D', "Games", 120, 1862, 0.04, 0.0, 0.0)],
+        down: 1.4e6,
+        up: 9.2e4,
+        cpu_mhz: Some(3900),
+        gpu: Some(os::stats::Gpu { name: "RTX 5060".into(), load: 0.12, temperature: Some(47.0), mhz: Some(2287), vram_used: 1229 * MB, vram_total: 8 * GB }),
+        memory: Some(os::stats::Memory {
+            available: 5 * GB,
+            compressed: Some(1126 * MB),
+            committed: 30 * GB,
+            commit_limit: 37 * GB,
+            cached: 6 * GB,
+            paged: 900 * MB,
+            nonpaged: 700 * MB,
+            reserved: Some(200 * MB),
+            modules: smooth_core::hw::Modules { slots: 2, used: 2, mts: 4800 },
+        }),
+    };
+    st.speed_test = SpeedTest::Done(os::web::Speed { ping_ms: 12.0, down_mbps: 240.0, up_mbps: 90.0 });
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]

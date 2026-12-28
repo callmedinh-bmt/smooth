@@ -423,6 +423,13 @@ impl App {
                     util::run("explorer.exe", "", false);
                 }
             }),
+            Act::SpeedTest => {
+                if self.st.speed_test != SpeedTest::Running {
+                    self.st.speed_test = SpeedTest::Running;
+                    self.dirty |= topic::STATS;
+                    jobs::speed_test(&self.link);
+                }
+            }
         }
     }
 

@@ -27,6 +27,125 @@ const LIMIT: usize = 8 << 20;
 pub fn get(url: &str) -> Result<String> {
     fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Speed {
+    pub ping_ms: f64,
+    pub down_mbps: f64,
+    pub up_mbps: f64,
+}
+const PING_REQUESTS: usize = 5;
+const SPEED_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(8);
+const SPEED_DOWN_LIMIT: usize = 100_000_000;
+// Cloudflare's /__down rejects 100 MB in one request with HTTP 403; 25 MB chunks match its own client.
+const SPEED_DOWN_CHUNK: usize = 25_000_000;
+const SPEED_UP_LIMIT: usize = 25_000_000;
+const SPEED_UP_CHUNK: usize = 2_000_000;
+
+/// Measures the connection against speed.cloudflare.com. Takes some seconds and real traffic.
+pub fn speed_test() -> Result<Speed> {
+    use std::time::Instant;
+    unsafe {
+        let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
+        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(s.0, 5000, 5000, 8000, 10000)?;
+        let c = Handle::new(WinHttpConnect(s.0, w!("speed.cloudflare.com"), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
+
+        let check_status = |req: *mut c_void| -> Result<()> {
+            let (mut code, mut n) = (0u32, 4u32);
+            WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
+            if code != 200 {
+                return Err(Error::new(status(code), format!("HTTP {code}")));
+            }
+            Ok(())
+        };
+
+        // Ping: shortest round-trip among a few zero-byte requests.
+        let mut ping_ms = f64::INFINITY;
+        for _ in 0..PING_REQUESTS {
+            let start = Instant::now();
+            let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), w!("/__down?bytes=0"), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+            WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+            WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
+            check_status(r.0)?;
+            let mut drain = [0u8; 1024];
+            loop {
+                let mut n = 0u32;
+                WinHttpReadData(r.0, drain.as_mut_ptr() as _, drain.len() as u32, &mut n)?;
+                if n == 0 {
+                    break;
+                }
+            }
+            ping_ms = ping_ms.min(start.elapsed().as_secs_f64() * 1000.0);
+        }
+
+        // Download: sequential 25 MB chunks up to 100 MB or ~8 seconds.
+        let mut down_start: Option<Instant> = None;
+        let mut down_bytes = 0u64;
+        let mut buf = vec![0u8; 65536];
+        while (down_bytes as usize) < SPEED_DOWN_LIMIT && down_start.is_none_or(|t| t.elapsed() < SPEED_TIME_LIMIT) {
+            let remaining = SPEED_DOWN_LIMIT - down_bytes as usize;
+            let chunk = remaining.min(SPEED_DOWN_CHUNK);
+            let down_path = HSTRING::from(format!("/__down?bytes={chunk}"));
+            let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &down_path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+            WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+            WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
+            check_status(r.0)?;
+            let started = *down_start.get_or_insert_with(Instant::now);
+            let before = down_bytes;
+            loop {
+                let mut n = 0u32;
+                WinHttpReadData(r.0, buf.as_mut_ptr() as _, buf.len() as u32, &mut n)?;
+                if n == 0 {
+                    break;
+                }
+                down_bytes += n as u64;
+                if down_bytes >= SPEED_DOWN_LIMIT as u64 || started.elapsed() >= SPEED_TIME_LIMIT {
+                    break;
+                }
+            }
+            if down_bytes == before {
+                break;
+            }
+        }
+        let down_secs = down_start.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let down_mbps = smooth_core::hw::mbps(down_bytes, down_secs);
+
+        // Upload: sequential chunks so stopping at ~8s still completes every HTTP request cleanly.
+        let payload = vec![0u8; 65536];
+        let up_start = Instant::now();
+        let mut up_bytes = 0u64;
+        while (up_bytes as usize) < SPEED_UP_LIMIT && up_start.elapsed() < SPEED_TIME_LIMIT {
+            let remaining = SPEED_UP_LIMIT - up_bytes as usize;
+            let chunk = remaining.min(SPEED_UP_CHUNK);
+            let r = Handle::new(WinHttpOpenRequest(c.0, w!("POST"), w!("/__up"), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+            WinHttpSendRequest(r.0, None, None, 0, chunk as u32, 0)?;
+            let mut left = chunk;
+            while left > 0 {
+                let n = left.min(payload.len());
+                let mut written = 0u32;
+                WinHttpWriteData(r.0, Some(payload.as_ptr() as _), n as u32, &mut written)?;
+                if written == 0 {
+                    return Err(Error::new(windows::Win32::Foundation::E_FAIL, "upload write stalled"));
+                }
+                left -= written as usize;
+                up_bytes += written as u64;
+            }
+            WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
+            check_status(r.0)?;
+            let mut drain = [0u8; 1024];
+            loop {
+                let mut n = 0u32;
+                WinHttpReadData(r.0, drain.as_mut_ptr() as _, drain.len() as u32, &mut n)?;
+                if n == 0 {
+                    break;
+                }
+            }
+        }
+        let up_mbps = smooth_core::hw::mbps(up_bytes, up_start.elapsed().as_secs_f64());
+
+        Ok(Speed { ping_ms, down_mbps, up_mbps })
+    }
+}
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
     e.code() == status(404)
@@ -119,5 +238,17 @@ mod tests {
     fn only_https_is_fetched() {
         assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
         assert!(fetch("", 10, |_| {}).is_err());
+    }
+    #[test]
+    #[ignore]
+    fn run_speed_test() {
+        let start = std::time::Instant::now();
+        let res = speed_test();
+        let elapsed = start.elapsed();
+        println!("speed_test ({:.2}s): {:?}", elapsed.as_secs_f64(), res);
+        let s = res.expect("speed_test should succeed");
+        assert!(s.ping_ms.is_finite() && s.ping_ms > 0.0);
+        assert!(s.down_mbps.is_finite() && s.down_mbps > 0.0);
+        assert!(s.up_mbps.is_finite() && s.up_mbps > 0.0);
     }
 }
