@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, CpuShows, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -90,7 +90,10 @@ fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Island::Cpu => percent(s.cpu),
+        Island::Cpu => match s.gpu_load {
+            Some(g) => format!("CPU {}, GPU {}", percent(s.cpu), percent(g)),
+            None => format!("CPU {}", percent(s.cpu)),
+        },
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -333,18 +336,31 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
         }
         Island::Cpu => {
-            let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
-            f.gap(7.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(8.0);
-            f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-                while h.len() < 30 {
-                    h.insert(0, 0.0);
+            let mode = st.cfg.bar.processor;
+            let half = |f: &mut Flow, label: &str, v: f32, hist: &std::collections::VecDeque<f32>| {
+                f.text(label, 11.5, 600, c.dim);
+                if matches!(mode, CpuShows::Number | CpuShows::Both) {
+                    f.gap(6.0);
+                    f.sized(&percent(v), "100%", 13.0, 600, c.text);
                 }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
-            });
+                if matches!(mode, CpuShows::Chart | CpuShows::Both) {
+                    f.gap(7.0);
+                    f.add(44.0, |ui, r| {
+                        let mut h: Vec<f32> = hist.iter().copied().collect();
+                        while h.len() < 30 {
+                            h.insert(0, 0.0);
+                        }
+                        ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
+                    });
+                }
+            };
+            half(f, "CPU", st.stats.cpu, &st.cpu);
+            if let Some(g) = st.stats.gpu_load {
+                f.gap(10.0);
+                f.add(1.0, |ui, r| ui.p.fill(rect(r.x, 11.0, 1.0, r.h - 22.0), 0.0, c.line));
+                f.gap(10.0);
+                half(f, "GPU", g, &st.gpu);
+            }
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
@@ -771,11 +787,22 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use smooth_compose::Gfx;
+    use smooth_core::config::CpuShows;
+
+    fn test_state() -> (Ctx, State) {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        (Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 }, State::new(Default::default(), look))
+    }
+
+    fn shared() -> Shared {
+        Gfx::fonts().unwrap()
+    }
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
-        use super::*;
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        let st = State::new(Default::default(), look);
+        let (_, st) = test_state();
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
     }
 
@@ -784,5 +811,109 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn processor_both_is_wider_than_number_and_chart() {
+        let sh = shared();
+        for gpu in [None, Some(0.35)] {
+            let (ctx, mut st) = test_state();
+            st.stats.cpu = 0.42;
+            st.stats.gpu_load = gpu;
+            let width = |st: &mut State, mode: CpuShows| {
+                st.cfg.bar.processor = mode;
+                size(st, &sh, ctx, Island::Cpu).0
+            };
+            let w_num = width(&mut st, CpuShows::Number);
+            let w_chart = width(&mut st, CpuShows::Chart);
+            let w_both = width(&mut st, CpuShows::Both);
+            assert!(w_both > w_num, "Both ({w_both}) should be wider than Number ({w_num}) for gpu={gpu:?}");
+            assert!(w_both > w_chart, "Both ({w_both}) should be wider than Chart ({w_chart}) for gpu={gpu:?}");
+        }
+    }
+
+    #[test]
+    fn processor_with_gpu_is_wider_in_all_modes() {
+        let sh = shared();
+        for &mode in CpuShows::ALL {
+            let (ctx, mut st) = test_state();
+            st.cfg.bar.processor = mode;
+            st.stats.cpu = 0.5;
+            st.stats.gpu_load = None;
+            let without_gpu = size(&st, &sh, ctx, Island::Cpu).0;
+            st.stats.gpu_load = Some(0.5);
+            let with_gpu = size(&st, &sh, ctx, Island::Cpu).0;
+            assert!(with_gpu > without_gpu, "GPU half should widen island in {mode:?}: with={with_gpu}, without={without_gpu}");
+        }
+    }
+
+    #[test]
+    fn processor_width_is_stable_across_load_values() {
+        let sh = shared();
+        let loads = [0.0f32, 0.05, 1.0];
+        for &mode in CpuShows::ALL {
+            let (ctx, mut st) = test_state();
+            st.cfg.bar.processor = mode;
+
+            st.stats.gpu_load = None;
+            st.stats.cpu = loads[0];
+            let base_cpu = size(&st, &sh, ctx, Island::Cpu).0;
+            for &cpu in &loads[1..] {
+                st.stats.cpu = cpu;
+                let w = size(&st, &sh, ctx, Island::Cpu).0;
+                assert_eq!(w, base_cpu, "CPU-only width jumped in {mode:?} at cpu={cpu}: {w} != {base_cpu}");
+            }
+
+            st.stats.cpu = loads[0];
+            st.stats.gpu_load = Some(loads[0]);
+            let base_both = size(&st, &sh, ctx, Island::Cpu).0;
+            for &cpu in &loads {
+                for &gpu in &loads {
+                    st.stats.cpu = cpu;
+                    st.stats.gpu_load = Some(gpu);
+                    let w = size(&st, &sh, ctx, Island::Cpu).0;
+                    assert_eq!(w, base_both, "CPU+GPU width jumped in {mode:?} at cpu={cpu}, gpu={gpu}: {w} != {base_both}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn processor_handles_empty_and_long_history_in_all_modes() {
+        let sh = shared();
+        let lengths = [0usize, 1, 29, 30, 31, 500];
+        for &mode in CpuShows::ALL {
+            for gpu in [None, Some(0.65)] {
+                for &len in &lengths {
+                    let (ctx, mut st) = test_state();
+                    st.cfg.bar.processor = mode;
+                    st.stats.cpu = 0.25;
+                    st.stats.gpu_load = gpu;
+                    st.cpu = (0..len).map(|i| (i % 100) as f32 / 100.0).collect();
+                    st.gpu = (0..len).map(|i| ((i * 7) % 100) as f32 / 100.0).collect();
+                    let (w, h) = size(&st, &sh, ctx, Island::Cpu);
+                    assert!(w > 0.0 && w.is_finite(), "invalid width {w} in {mode:?}, gpu={gpu:?}, len={len}");
+                    assert_eq!(h, H);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn processor_detail_includes_cpu_and_gpu_when_gpu_present() {
+        let (_, mut st) = test_state();
+        st.stats.cpu = 0.42;
+        st.stats.gpu_load = None;
+        let cpu_only = detail(&st, Island::Cpu);
+        assert!(cpu_only.contains(&percent(0.42)), "expected CPU percent in {cpu_only:?}");
+        assert!(!cpu_only.contains(&percent(0.73)), "unexpected GPU percent in {cpu_only:?}");
+
+        st.stats.gpu_load = Some(0.73);
+        for &mode in CpuShows::ALL {
+            st.cfg.bar.processor = mode;
+            let both = detail(&st, Island::Cpu);
+            assert!(both.contains(&percent(0.42)), "expected CPU percent in {both:?} ({mode:?})");
+            assert!(both.contains(&percent(0.73)), "expected GPU percent in {both:?} ({mode:?})");
+        }
     }
 }

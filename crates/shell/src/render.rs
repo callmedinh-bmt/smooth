@@ -614,6 +614,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     const GB: u64 = 1 << 30;
     const MB: u64 = 1 << 20;
     let disk = |letter, label: &str, free, total, busy, read, write| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy, read, write };
+    st.gpu = (0..60).map(|i| 0.12 + 0.08 * (i as f32 / 4.0).sin()).collect();
     st.stats = os::stats::Stats {
         cpu: 0.41,
         mem_used: 27 * GB,
@@ -622,6 +623,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         down: 1.4e6,
         up: 9.2e4,
         cpu_mhz: Some(3900),
+        gpu_load: Some(0.12),
         gpu: Some(os::stats::Gpu { name: "RTX 5060".into(), load: 0.12, temperature: Some(47.0), mhz: Some(2287), vram_used: 1229 * MB, vram_total: 8 * GB }),
         memory: Some(os::stats::Memory {
             available: 5 * GB,

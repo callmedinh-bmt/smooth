@@ -227,7 +227,7 @@ fn ghz(mhz: u32) -> String {
 }
 
 fn gpu_cells(g: &smooth_platform::stats::Gpu) -> Vec<(String, &'static str)> {
-    let mut cells = vec![(percent(g.load), tr("in use"))];
+    let mut cells = vec![];
     if let Some(t) = g.temperature {
         cells.push((format!("{t:.0} °C"), ""));
     }
@@ -241,28 +241,50 @@ fn gpu_cells(g: &smooth_platform::stats::Gpu) -> Vec<(String, &'static str)> {
 }
 
 fn gpu_card_h(g: &smooth_platform::stats::Gpu) -> f32 {
-    let rows = gpu_cells(g).len().div_ceil(2) as f32;
-    20.0 + 22.0 + rows * 22.0 + 12.0
+    let cells = gpu_cells(g);
+    let cells_h = if cells.is_empty() { 0.0 } else { 8.0 + cells.len().div_ceil(2) as f32 * 22.0 };
+    20.0 + 22.0 + 6.0 + 56.0 + cells_h + 12.0
 }
 
 fn gpu_card(ui: &mut Ui, a: &mut Rect, g: &smooth_platform::stats::Gpu) {
-    let c = ui.c;
+    let (st, c) = (ui.st, ui.c);
     let cells = gpu_cells(g);
-    let rows = cells.len().div_ceil(2) as f32;
-    let r = a.cut_top(20.0 + 22.0 + rows * 22.0);
+    let wanted = gpu_card_h(g) - 12.0;
+    if a.h < 40.0 {
+        return;
+    }
+    let r = a.cut_top(wanted.min(a.h));
     a.cut_top(12.0);
     ui.card(r);
     let mut q = r.inset(14.0, 10.0);
     let heading = if g.name.is_empty() { "GPU".to_string() } else { format!("GPU · {}", g.name) };
     ui.text(&heading, q.cut_top(22.0), 12.5, 600, c.text);
-    for pair in cells.chunks(2) {
-        let row = q.cut_top(22.0);
-        for (cell, (val, suffix)) in row.columns(2, 12.0).into_iter().zip(pair) {
-            ui.text(val, cell, 12.5, 600, c.text);
-            if !suffix.is_empty() {
-                let w = ui.p.measure(val, 12.5, 600) + 4.0;
-                if w < cell.w {
-                    ui.text(suffix, rect(cell.x + w, cell.y, cell.w - w, cell.h), 12.0, 400, c.dim);
+    q.cut_top(6.0);
+    if q.h < 28.0 {
+        return;
+    }
+    let mut mid = q.cut_top(56.0f32.min(q.h));
+    let left = mid.cut_left(86.0);
+    ui.text(&percent(g.load), left, 26.0, 600, c.text);
+    let mut h: Vec<f32> = st.gpu.iter().copied().collect();
+    while h.len() < 60 {
+        h.insert(0, 0.0);
+    }
+    ui.p.chart(mid, &h[h.len() - 60..], 2.0, load_color(&c, g.load), true);
+    if !cells.is_empty() {
+        q.cut_top(8.0);
+        for pair in cells.chunks(2) {
+            if q.h < 22.0 {
+                break;
+            }
+            let row = q.cut_top(22.0);
+            for (cell, (val, suffix)) in row.columns(2, 12.0).into_iter().zip(pair) {
+                ui.text(val, cell, 12.5, 600, c.text);
+                if !suffix.is_empty() {
+                    let w = ui.p.measure(val, 12.5, 600) + 4.0;
+                    if w < cell.w {
+                        ui.text(suffix, rect(cell.x + w, cell.y, cell.w - w, cell.h), 12.0, 400, c.dim);
+                    }
                 }
             }
         }

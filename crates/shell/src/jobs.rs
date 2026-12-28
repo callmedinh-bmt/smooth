@@ -200,6 +200,7 @@ pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
     pub top: Option<bool>,
+    pub gpu_load: bool,
     pub cpu: bool,
     pub memory: bool,
 }
@@ -215,6 +216,9 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
                 ask = next;
             }
             let mut now = s.sample(ask.disks, ask.disk_activity);
+            if ask.gpu_load {
+                s.gpu_load(&mut now);
+            }
             if ask.cpu || ask.memory {
                 s.details(&mut now, ask.cpu, ask.memory);
             }

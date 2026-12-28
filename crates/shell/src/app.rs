@@ -565,6 +565,7 @@ impl App {
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let cpu_bar = bar && self.st.cfg.bar.order.contains(&Island::Cpu);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -573,6 +574,7 @@ impl App {
                         Some(Island::Cpu) => Some(false),
                         _ => None,
                     },
+                    gpu_load: widget == Some(Island::Cpu) || cpu_bar,
                     cpu: widget == Some(Island::Cpu),
                     memory: widget == Some(Island::Memory),
                 };
@@ -1005,9 +1007,15 @@ impl App {
             }
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
+                if let Some(g) = s.gpu_load {
+                    st.gpu.push_back(g);
+                }
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
+                }
+                while st.gpu.len() > 60 {
+                    st.gpu.pop_front();
                 }
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();

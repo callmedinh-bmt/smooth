@@ -49,6 +49,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// What the processor island tells for the processor and the graphics card: the load as a number, as a curve, or both.
+    CpuShows { Number, Chart, Both }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -203,6 +207,7 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    pub processor: CpuShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -357,6 +362,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            processor: CpuShows::Both,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -571,5 +577,29 @@ mod tests {
             assert_eq!(island.at_right(), right.contains(&island), "{island:?}");
         }
         assert_eq!(Island::ALL.iter().filter(|i| i.at_right()).count(), 4);
+    }
+
+    #[test]
+    fn processor_defaults_to_both_and_round_trips_all_modes() {
+        assert_eq!(Config::default().bar.processor, CpuShows::Both);
+        assert_eq!(Bar::default().processor, CpuShows::Both);
+
+        // Old config without the `processor` key keeps the default.
+        let old = Config::parse("[bar]\ndisk = \"activity\"\n");
+        assert_eq!(old.bar.processor, CpuShows::Both);
+        assert_eq!(old.bar.disk, DiskShows::Activity);
+
+        // Invalid value falls back to default without dropping sibling keys.
+        let bad = Config::parse("[bar]\nprocessor = \"invalid\"\ndisk = \"activity\"\n");
+        assert_eq!(bad.bar.processor, CpuShows::Both);
+        assert_eq!(bad.bar.disk, DiskShows::Activity);
+
+        for (raw, expected) in [("number", CpuShows::Number), ("chart", CpuShows::Chart), ("both", CpuShows::Both)] {
+            let parsed = Config::parse(&format!("[bar]\nprocessor = \"{raw}\"\n"));
+            assert_eq!(parsed.bar.processor, expected);
+            let round_tripped = Config::parse(&toml::to_string_pretty(&parsed).unwrap());
+            assert_eq!(round_tripped.bar.processor, expected);
+            assert_eq!(round_tripped, parsed);
+        }
     }
 }

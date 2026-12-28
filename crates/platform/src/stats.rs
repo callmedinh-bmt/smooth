@@ -65,6 +65,8 @@ pub struct Stats {
     pub up: f64,
     /// Current clock of the processor.
     pub cpu_mhz: Option<u32>,
+    /// 0–1, read while the processor is on the bar or its panel is open.
+    pub gpu_load: Option<f32>,
     /// Only read while the processor panel is open.
     pub gpu: Option<Gpu>,
     /// Only read while the memory panel is open.
@@ -179,6 +181,9 @@ impl GpuPdh {
             let Some(q) = self.q.open() else { return false };
             self.gpu_engine = add_english_counter(q, w!(r"\GPU Engine(*)\Utilization Percentage"));
             self.gpu_mem = add_english_counter(q, w!(r"\GPU Adapter Memory(*)\Dedicated Usage"));
+        }
+        if self.gpu_engine.is_none() && self.gpu_mem.is_none() {
+            return false;
         }
         self.q.collect()
     }
@@ -497,6 +502,7 @@ pub struct Sampler {
     top_at: Option<Instant>,
     cpu_pdh: CpuPdh,
     gpu_pdh: GpuPdh,
+    gpu_luid: Option<Option<LUID>>,
     base_mhz: Option<Option<u32>>,
     modules: Option<smooth_core::hw::Modules>,
 }
@@ -546,6 +552,7 @@ impl Sampler {
             down,
             up,
             cpu_mhz,
+            gpu_load: None,
             gpu: None,
             memory: None,
         }
@@ -562,21 +569,40 @@ impl Sampler {
         (mhz.is_finite() && mhz > 0.0).then_some(mhz as u32)
     }
 
+    fn gpu_luid(&mut self) -> Option<LUID> {
+        *self.gpu_luid.get_or_insert_with(|| best_gpu_adapter().map(|(_, desc)| desc.AdapterLuid))
+    }
+
+    /// Reads GPU load via PDH using the cached adapter LUID without touching D3DKMT or VRAM.
+    pub fn gpu_load(&mut self, stats: &mut Stats) {
+        let Some(luid) = self.gpu_luid() else {
+            stats.gpu_load = None;
+            return;
+        };
+        if !self.gpu_pdh.collect() || self.gpu_pdh.gpu_engine.is_none() {
+            stats.gpu_load = None;
+            return;
+        }
+        stats.gpu_load = Some(self.gpu_pdh.gpu_load(luid));
+    }
+
     /// The readings only an open panel shows; `cpu` also reads the graphics card.
     pub fn details(&mut self, stats: &mut Stats, cpu: bool, memory: bool) {
         if !cpu && !memory {
             return;
         }
         if cpu {
-            let _ = self.gpu_pdh.collect();
-            stats.gpu = self.read_gpu();
+            if stats.gpu_load.is_none() {
+                self.gpu_load(stats);
+            }
+            stats.gpu = self.read_gpu(stats.gpu_load);
         }
         if memory {
             stats.memory = Some(self.read_memory());
         }
     }
 
-    fn read_gpu(&self) -> Option<Gpu> {
+    fn read_gpu(&self, load: Option<f32>) -> Option<Gpu> {
         let (adapter, desc) = best_gpu_adapter()?;
         let name = crate::util::text(&desc.Description);
         let vram_total = desc.DedicatedVideoMemory as u64;
@@ -590,7 +616,7 @@ impl Sampler {
                 })
                 .unwrap_or(0)
         });
-        let load = self.gpu_pdh.gpu_load(desc.AdapterLuid);
+        let load = load.unwrap_or_else(|| self.gpu_pdh.gpu_load(desc.AdapterLuid));
         let (temperature, mhz) = query_kmt_perf(desc.AdapterLuid);
         Some(Gpu { name, load, temperature, mhz, vram_used, vram_total })
     }
