@@ -52,7 +52,7 @@ its file is, or uninstalls it.
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
-quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
+green, yellow or orange by how much is used. At 92 %, or when it will not last until the reset, it turns red, and the island shakes every five seconds until you look. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it), the Claude app, Claude Code, Codex, Antigravity (via `agy usage`), or [any file or address of your own](#limits-from-anywhere).
 

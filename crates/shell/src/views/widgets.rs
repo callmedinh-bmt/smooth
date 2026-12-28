@@ -544,9 +544,11 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let mut l = q.cut_top(LIMIT);
         let w = w.current(now);
         let v = w.used / 100.0;
+        let lvl = w.level(now);
+        let col = ai_level_color(&c, lvl);
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, col);
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
@@ -557,9 +559,9 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
         ui.text(&window_name(&w), t, 13.0, 400, c.dim);
         let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
-        ui.p.fill(bar, 3.5, load_track(&c, v));
+        ui.p.fill(bar, 3.5, ai_track(&c, lvl));
         if shown > 0.0 {
-            ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(7.0), 7.0), 3.5, load_color(&c, v));
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(7.0), 7.0), 3.5, col);
         }
         // Where an even pace would be by now.
         if let Some(g) = w.gone(now) {
@@ -568,7 +570,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         }
     }
     if let Some(t) = trouble(p, now) {
-        ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
+        ui.text(&t, q.cut_top(LINE), 12.0, 400, c.bad);
     }
     if p.spare > 0 {
         ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);

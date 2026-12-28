@@ -226,6 +226,39 @@ fn shine(v: &SpriteVisual, keys: &[(f32, f32)], time: Duration) -> Result<()> {
     v.StartAnimation(h!("Opacity"), &a)
 }
 
+/// Shake horizontally by `dx` pixels and settle back to 0.
+/// Only touches `Offset.X` so `Offset.Y` remains free for hover lift.
+pub fn shake(v: &Visual, dx: f32, time: Duration) -> Result<()> {
+    if time.is_zero() {
+        return Ok(());
+    }
+    let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;
+    for (t, x) in [(0.0, 0.0), (0.2, -dx), (0.4, dx), (0.6, -dx), (0.8, dx), (1.0, 0.0)] {
+        a.InsertKeyFrame(t, x)?;
+    }
+    a.SetDuration(span(time))?;
+    v.StartAnimation(h!("Offset.X"), &a)
+}
+
+/// Pulse a rounded colour overlay twice over `r` within `time`.
+pub fn flash(gfx: &Gfx, r: Rect, radius: f32, col: Color, time: Duration) -> Result<ContainerVisual> {
+    let c = &gfx.compositor;
+    let spot = c.CreateContainerVisual()?;
+    spot.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+    spot.SetSize(Vector2 { X: r.w, Y: r.h })?;
+    let geo = c.CreateRoundedRectangleGeometry()?;
+    geo.SetSize(Vector2 { X: r.w, Y: r.h })?;
+    let q = radius.min(r.w / 2.0).min(r.h / 2.0);
+    geo.SetCornerRadius(Vector2 { X: q, Y: q })?;
+    spot.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+    let v = c.CreateSpriteVisual()?;
+    v.SetSize(Vector2 { X: r.w, Y: r.h })?;
+    v.SetBrush(&c.CreateColorBrushWithColor(ui_color(col))?)?;
+    spot.Children()?.InsertAtTop(&v)?;
+    shine(&v, &[(0.0, 0.0), (0.2, 0.35), (0.4, 0.0), (0.6, 0.35), (0.8, 0.0), (1.0, 0.0)], time)?;
+    Ok(spot)
+}
+
 /// A glow on the edge of the screen where the pointer touches it.
 pub struct Touch {
     pub visual: SpriteVisual,

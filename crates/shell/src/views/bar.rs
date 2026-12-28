@@ -148,7 +148,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+pub fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
     st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
 }
@@ -165,10 +165,20 @@ pub fn load_color(c: &Palette, v: f32) -> Color {
         c.accent
     }
 }
-/// The empty part next to it. That is all there is to see of a limit with nothing left, so it has to say so.
-pub fn load_track(c: &Palette, v: f32) -> Color {
-    if v > 0.8 {
-        load_color(c, v).alpha(0.3)
+/// Colour for an AI limit by its usage level.
+pub fn ai_level_color(c: &Palette, level: smooth_core::usage::Level) -> Color {
+    use smooth_core::usage::Level;
+    match level {
+        Level::Calm => c.good,
+        Level::Busy => c.warn,
+        Level::High => c.warn.mix(c.bad, 0.5),
+        Level::Critical => c.bad,
+    }
+}
+/// Track colour for an AI limit: tinted red when critical.
+pub fn ai_track(c: &Palette, level: smooth_core::usage::Level) -> Color {
+    if level == smooth_core::usage::Level::Critical {
+        c.bad.alpha(0.3)
     } else {
         c.track
     }
@@ -391,13 +401,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
+            let now = utc(st);
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
                     for (i, (_, w)) in on_bar(st).take(3).enumerate() {
                         let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                        let lvl = w.level(now);
+                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), ai_level_color(&c, lvl), ai_track(&c, lvl));
                     }
                 });
                 f.x += (f.h - 24.0) / 2.0;
@@ -405,16 +417,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             for (p, w) in on_bar(st) {
                 let v = w.used / 100.0;
+                let lvl = w.level(now);
+                let col = ai_level_color(&c, lvl);
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, col, ai_track(&c, lvl)));
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                f.sized(&percent(shown), "88%", 13.0, 600, col);
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);

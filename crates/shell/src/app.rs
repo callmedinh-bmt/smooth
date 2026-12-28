@@ -70,6 +70,8 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    /// Shake and flash the AI limits island while a critical limit is unacknowledged.
+    Alarm,
     Agents,
     /// Is there a new version?
     Update,
@@ -169,6 +171,8 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
+    /// Which critical AI limits have already been looked at in this session.
+    alarm: usage::Alarm,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -291,6 +295,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            alarm: usage::Alarm::default(),
             agents_at: None,
             hover: None,
             pointer: None,
@@ -509,6 +514,20 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        let ringing = self.alarm_rings();
+        let rim = if ringing && self.motion.reduced { Some(self.st.pal.bad) } else { None };
+        for s in &self.screens {
+            // An island grown into its panel, or not on show, is left alone.
+            if let Some(surf) = s.surface(Slot::Bar(Island::Ai)).filter(|f| s.side.shows(Island::Ai) && matches!(f.what, What::Island(_))) {
+                let _ = surf.glass.warn_rim(rim, 1.5 * s.scale, &self.st.pal);
+            }
+        }
+        let want_alarm = ringing && !self.motion.reduced;
+        if want_alarm && !self.waiting(Tick::Alarm) {
+            self.after(Tick::Alarm, 5000);
+        } else if !want_alarm {
+            self.cancel(Tick::Alarm);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -679,6 +698,12 @@ impl App {
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+            }
+            Tick::Alarm => {
+                if !self.motion.reduced && self.alarm_rings() {
+                    self.alarm_pulse();
+                    self.after(Tick::Alarm, 5000);
+                }
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -1132,12 +1157,17 @@ impl App {
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
+                    self.alarm = usage::Alarm::default();
                 }
                 if st.accounts != accounts || st.found != found {
                     (st.accounts, st.found) = (accounts, found);
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();
+                // Every limit, not only those on the bar: one that has reset must be forgotten even while another stands in for it.
+                let all: Vec<(&str, usage::Window)> = self.st.accounts.iter().flat_map(|p| p.windows.iter().map(|w| (p.id.as_str(), w.clone()))).collect();
+                self.alarm.ringing(&all, util::now());
+                self.demand();
             }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
@@ -1742,7 +1772,12 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
-            What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Ai) => {
+                let shown: Vec<(&str, usage::Window)> = crate::views::bar::on_bar(&self.st).map(|(p, w)| (p.id.as_str(), w)).collect();
+                self.alarm.acknowledge(&shown, util::now());
+                self.cancel(Tick::Alarm);
+                self.after(Tick::Limits, 0);
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -1975,6 +2010,36 @@ impl App {
                     self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
                 }
             }
+        }
+    }
+    /// Is a critical limit on the bar still calling for attention? Not while its panel is being looked at.
+    fn alarm_rings(&mut self) -> bool {
+        let looking = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Widget(Island::Ai));
+        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        if looking || !bar || !self.st.cfg.bar.order.contains(&Island::Ai) {
+            return false;
+        }
+        let shown: Vec<(&str, usage::Window)> = crate::views::bar::on_bar(&self.st).map(|(p, w)| (p.id.as_str(), w)).collect();
+        self.alarm.ringing(&shown, util::now())
+    }
+    /// Shake and flash the AI limits island on every screen that shows it.
+    fn alarm_pulse(&mut self) {
+        use windows::core::Interface;
+        let time = Duration::from_millis(500);
+        let col = self.st.pal.bad;
+        for s in &mut self.screens {
+            if !s.side.shows(Island::Ai) {
+                continue;
+            }
+            let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Ai), |cx, surf| {
+                if !matches!(surf.what, What::Island(_)) {
+                    return Ok(());
+                }
+                let root = surf.glass.root.cast()?;
+                let _ = smooth_compose::play::shake(&root, 4.0 * cx.scale, time);
+                let r = crate::views::radius(&surf.what, surf.rect.h);
+                surf.page.flash(cx, r, col, time)
+            });
         }
     }
     /// Say when a limit is nearly used up, and when it is back.

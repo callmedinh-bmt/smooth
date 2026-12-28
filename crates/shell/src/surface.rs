@@ -583,6 +583,18 @@ impl Page {
         }
     }
 
+    /// Flash a rounded colour overlay over the whole page twice, then remove it.
+    pub fn flash(&mut self, cx: &Cx, radius: f32, col: Color, time: Duration) -> Result<()> {
+        if time.is_zero() {
+            return Ok(());
+        }
+        let r = rect(0.0, 0.0, self.size.w, self.size.h);
+        let v = play::flash(cx.gfx, r, radius * cx.scale, col, time)?;
+        self.root.Children()?.InsertAtTop(&v)?;
+        self.gone.push((self.root.clone(), v.cast()?, Instant::now() + time));
+        Ok(())
+    }
+
     /// A place gives way under the finger and lights up from there; `None` when it is let go.
     pub fn press(&mut self, cx: &Cx, p: Place, at: Option<(f32, f32)>) -> Result<()> {
         let k = cx.scale;

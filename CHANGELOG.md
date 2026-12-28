@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.0
+
+### New
+
+- AI limits are coloured by how much is used. One that is over 92 % used, or will run out before it starts over at this pace,
+  turns red, and the island shakes and flashes every five seconds until you open it.
+
 ## 0.6.0
 
 ### New

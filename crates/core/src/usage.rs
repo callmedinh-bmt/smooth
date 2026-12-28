@@ -70,6 +70,69 @@ impl Window {
     }
 }
 
+/// How worried to be about a limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// Under 60 per cent used.
+    Calm,
+    /// 60 to 80, both included.
+    Busy,
+    /// Over 80.
+    High,
+    /// Over 92, or at this pace used up before the reset.
+    Critical,
+}
+
+impl Window {
+    pub fn level(&self, now: i64) -> Level {
+        let cur = self.current(now);
+        if cur.used > 92.0 || self.runs_out(now).is_some() {
+            Level::Critical
+        } else if cur.used < 60.0 {
+            Level::Calm
+        } else if cur.used <= 80.0 {
+            Level::Busy
+        } else {
+            Level::High
+        }
+    }
+}
+
+/// Which critical limits have been looked at, so that they stop calling for attention.
+/// A limit is told apart by its plan's id, its label and its length.
+#[derive(Default)]
+pub struct Alarm {
+    /// Per cent used when it was looked at.
+    seen: std::collections::HashMap<(String, String, i64), f32>,
+}
+
+impl Alarm {
+    /// Is any of these (plan id, limit) critical and not looked at? Forgets a look once less than
+    /// half of what was used then is used, as after a reset.
+    pub fn ringing(&mut self, shown: &[(&str, Window)], now: i64) -> bool {
+        let mut ring = false;
+        for (id, w) in shown {
+            let key = ((*id).to_string(), w.label.clone(), w.length);
+            let cur = w.current(now);
+            if self.seen.get(&key).is_some_and(|&was| cur.used < was / 2.0) {
+                self.seen.remove(&key);
+            }
+            if w.level(now) == Level::Critical && !self.seen.contains_key(&key) {
+                ring = true;
+            }
+        }
+        ring
+    }
+    /// The critical ones among these have been looked at.
+    pub fn acknowledge(&mut self, shown: &[(&str, Window)], now: i64) {
+        for (id, w) in shown {
+            if w.level(now) == Level::Critical {
+                self.seen.insert(((*id).to_string(), w.label.clone(), w.length), w.current(now).used);
+            }
+        }
+    }
+}
+
 impl Plan {
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
@@ -597,5 +660,127 @@ mod tests {
         let expected_reset = Date::new(2027, 1, 3).days() * DAY + 5 * 3600 + 50 * 60 + 20;
         assert_eq!(plans[0].id, "antigravity-gemini");
         assert_eq!(plans[0].windows, [win(35.5, expected_reset, 7 * DAY)]);
+    }
+    #[test]
+    fn level_percentage_boundaries_and_reset() {
+        for (resets_at, length, now) in [(0, 0, 500), (0, 10_000, 500), (10_000, 0, 5_000), (10_000, 10_000, 9_500)] {
+            assert_eq!(win(0.0, resets_at, length).level(now), Level::Calm);
+            assert_eq!(win(59.9, resets_at, length).level(now), Level::Calm);
+            assert_eq!(win(60.0, resets_at, length).level(now), Level::Busy);
+            assert_eq!(win(80.0, resets_at, length).level(now), Level::Busy);
+            assert_eq!(win(80.1, resets_at, length).level(now), Level::High);
+            assert_eq!(win(92.0, resets_at, length).level(now), Level::High);
+            assert_eq!(win(92.1, resets_at, length).level(now), Level::Critical);
+            assert_eq!(win(100.0, resets_at, length).level(now), Level::Critical);
+            assert_eq!(win(125.0, resets_at, length).level(now), Level::Critical);
+        }
+        // Past reset: nothing is used, so even >100% becomes Calm.
+        for used in [95.0, 100.0, 150.0] {
+            assert_eq!(win(used, 10_000, 10_000).level(10_000), Level::Calm);
+            assert_eq!(win(used, 10_000, 10_000).level(12_000), Level::Calm);
+        }
+    }
+    #[test]
+    fn level_pace_and_early_window_guard() {
+        // First 5% of window (gone == length / 20 = 500) never counts as pace-critical.
+        assert_eq!(win(50.0, 10_000, 10_000).level(500), Level::Calm);
+        assert_eq!(win(75.0, 10_000, 10_000).level(500), Level::Busy);
+        assert_eq!(win(95.0, 10_000, 10_000).level(500), Level::Critical);
+        // Just past 5%: ahead of even pace is Critical, unless used <= 1%.
+        assert_eq!(win(50.0, 10_000, 10_000).level(501), Level::Critical);
+        assert_eq!(win(1.0, 10_000, 10_000).level(501), Level::Calm);
+        // Mid-window: exact even pace is not ahead; slightly ahead is Critical.
+        assert_eq!(win(50.0, 10_000, 10_000).level(5_000), Level::Calm);
+        assert_eq!(win(51.0, 10_000, 10_000).level(5_000), Level::Critical);
+    }
+    #[test]
+    fn level_critical_invariant_exhaustive() {
+        let cases = [
+            (10_000, 10_000, 0),
+            (10_000, 10_000, 100),
+            (10_000, 10_000, 500),
+            (10_000, 10_000, 501),
+            (10_000, 10_000, 2_000),
+            (10_000, 10_000, 5_000),
+            (10_000, 10_000, 8_000),
+            (10_000, 10_000, 9_500),
+            (10_000, 10_000, 9_999),
+            (10_000, 10_000, 10_000),
+            (10_000, 10_000, 12_000),
+            (0, 10_000, 5_000),
+            (10_000, 0, 5_000),
+            (0, 0, 5_000),
+        ];
+        for (resets_at, length, now) in cases {
+            for used in 0..=100 {
+                let w = win(used as f32, resets_at, length);
+                let cur = w.current(now);
+                let lvl = w.level(now);
+                let expected_critical = cur.used > 92.0 || w.runs_out(now).is_some();
+                assert_eq!(lvl == Level::Critical, expected_critical, "used={used}, resets_at={resets_at}, length={length}, now={now}, lvl={lvl:?}");
+                if !expected_critical {
+                    let expected = if cur.used < 60.0 {
+                        Level::Calm
+                    } else if cur.used <= 80.0 {
+                        Level::Busy
+                    } else {
+                        Level::High
+                    };
+                    assert_eq!(lvl, expected, "used={used}, resets_at={resets_at}, length={length}, now={now}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn alarm_empty_and_acknowledge_lifecycle() {
+        let mut alarm = Alarm::default();
+        assert!(!alarm.ringing(&[], 100));
+        alarm.acknowledge(&[], 100);
+        assert!(!alarm.ringing(&[], 100));
+
+        // Critical rings, then stays quiet after acknowledge on same or higher reading.
+        let crit = win(96.0, 1_000, 1_000);
+        assert!(alarm.ringing(&[("claude", crit.clone())], 950));
+        alarm.acknowledge(&[("claude", crit.clone())], 950);
+        assert!(!alarm.ringing(&[("claude", crit.clone())], 950));
+        assert!(!alarm.ringing(&[("claude", win(99.0, 1_000, 1_000))], 960));
+
+        // Past reset drops current used to 0 (< half of 96), forgetting the ack; next critical rings again.
+        assert!(!alarm.ringing(&[("claude", crit)], 1_000));
+        assert!(alarm.ringing(&[("claude", win(95.0, 2_000, 1_000))], 1_950));
+
+        // Half-threshold check without reset: exactly half (48.0) keeps ack; below half (47.9) forgets it.
+        let mut half_alarm = Alarm::default();
+        let w96 = win(96.0, 0, 18_000);
+        half_alarm.acknowledge(&[("codex", w96.clone())], 100);
+        assert!(!half_alarm.ringing(&[("codex", win(48.0, 0, 18_000))], 110));
+        assert!(!half_alarm.ringing(&[("codex", w96.clone())], 120));
+        assert!(!half_alarm.ringing(&[("codex", win(47.9, 0, 18_000))], 130));
+        assert!(half_alarm.ringing(&[("codex", w96)], 140));
+    }
+    #[test]
+    fn alarm_keys_plans_labels_lengths_and_non_critical_ack() {
+        let labeled = |label: &str, used: f32, length: i64| Window { label: label.into(), used, resets_at: 0, length };
+
+        // Multiple plans with the same label and length are tracked separately.
+        let mut alarm = Alarm::default();
+        let a = ("plan_a", labeled("sonnet", 95.0, 18_000));
+        let b = ("plan_b", labeled("sonnet", 95.0, 18_000));
+        assert!(alarm.ringing(&[a.clone(), b.clone()], 100));
+        alarm.acknowledge(std::slice::from_ref(&a), 100);
+        assert!(!alarm.ringing(std::slice::from_ref(&a), 100));
+        assert!(alarm.ringing(std::slice::from_ref(&b), 100));
+        assert!(alarm.ringing(&[a.clone(), b.clone()], 100));
+
+        // Same plan with different label or different length is a distinct key.
+        let diff_label = ("plan_a", labeled("opus", 95.0, 18_000));
+        let diff_length = ("plan_a", labeled("sonnet", 95.0, 7 * DAY));
+        assert!(alarm.ringing(&[diff_label], 100));
+        assert!(alarm.ringing(&[diff_length], 100));
+
+        // Acknowledging a non-critical entry does not silence it when it later becomes critical.
+        let mut non_crit = Alarm::default();
+        non_crit.acknowledge(&[("plan_c", labeled("", 85.0, 18_000))], 100);
+        assert!(non_crit.ringing(&[("plan_c", labeled("", 95.0, 18_000))], 110));
     }
 }
