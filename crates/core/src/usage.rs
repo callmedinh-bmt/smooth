@@ -219,12 +219,19 @@ fn moment(v: &Value) -> Option<i64> {
 pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
     let limits = v.get("rate_limits")?;
-    let win = |k: &str, length: i64| {
-        let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length })
-    };
-    let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
-    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+    let kinds = [("five_hour", 5 * 3600), ("seven_day", 7 * DAY)];
+    let given = |k: &str| limits.get(k).filter(|w| !w.is_null());
+    let read = |w: &Value, length: i64| Some(Window { label: String::new(), used: num(w, &["used_percentage"])? as f32, resets_at: secs(num(w, &["resets_at"])?), length });
+    let known = kinds.iter().any(|&(k, length)| given(k).and_then(|w| read(w, length)).is_some());
+    // Claude Code leaves a window out once it has reset, until the next answer: nothing is used then, the limit is still there.
+    let windows: Vec<_> = kinds
+        .iter()
+        .filter_map(|&(k, length)| match given(k) {
+            Some(w) => read(w, length),
+            None => Some(Window { label: String::new(), used: 0.0, resets_at: 0, length }),
+        })
+        .collect();
+    known.then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
 /// Session files arrive in descending modification order. A later write can be
@@ -423,7 +430,95 @@ mod tests {
             assert_eq!((m.len(), &m[0].windows[..]), (1, &[win(12.0, 110_000, 18000), win(28.0, 0, 7 * DAY)][..]));
         }
         assert_eq!(merge(vec![line(100_500, 95_000), app()])[0].windows[0].resets_at, 0, "that one was over before");
-        assert_eq!(merge(vec![app(), line(120_000, 102_000)])[0].windows, [win(5.0, 120_000, 18000)], "a newer one counts whole");
+        assert_eq!(merge(vec![app(), line(120_000, 102_000)])[0].windows, [win(5.0, 120_000, 18000), win(0.0, 0, 7 * DAY)], "a newer one counts whole");
+    }
+    #[test]
+    fn claude_fills_missing_or_null_window_when_other_is_present() {
+        let only_7d = claude(r#"{"rate_limits":{"seven_day":{"used_percentage":42.5,"resets_at":2000}}}"#, 10).unwrap();
+        assert_eq!(only_7d.windows, [win(0.0, 0, 5 * 3600), win(42.5, 2000, 7 * DAY)]);
+
+        let only_5h = claude(r#"{"rate_limits":{"five_hour":{"used_percentage":15,"resets_at":1000}}}"#, 11).unwrap();
+        assert_eq!(only_5h.windows, [win(15.0, 1000, 5 * 3600), win(0.0, 0, 7 * DAY)]);
+
+        let null_5h = claude(r#"{"rate_limits":{"five_hour":null,"seven_day":{"used_percentage":80,"resets_at":3000}}}"#, 12).unwrap();
+        assert_eq!(null_5h.windows, [win(0.0, 0, 5 * 3600), win(80.0, 3000, 7 * DAY)]);
+
+        let null_7d = claude(r#"{"rate_limits":{"five_hour":{"used_percentage":64,"resets_at":1500},"seven_day":null}}"#, 13).unwrap();
+        assert_eq!(null_7d.windows, [win(64.0, 1500, 5 * 3600), win(0.0, 0, 7 * DAY)]);
+
+        for none_case in [
+            r#"{"rate_limits":{}}"#,
+            r#"{"rate_limits":{"five_hour":null,"seven_day":null}}"#,
+            r#"{"rate_limits":{"spend_limit":{"used_percentage":10,"resets_at":5000}}}"#,
+            r#"{"rate_limits":{"five_hour":null,"spend_limit":{"used_percentage":10,"resets_at":5000}}}"#,
+        ] {
+            assert_eq!(claude(none_case, 14), None, "{none_case}");
+        }
+    }
+    #[test]
+    fn claude_window_combinations_property() {
+        #[derive(Clone, Copy)]
+        enum Spec {
+            Missing,
+            Null,
+            Present(f32, i64),
+        }
+        let used_vals = [0.0f32, 0.5, 37.25, 99.9, 100.0];
+        let reset_vals = [0i64, 1, 1_700_000_000];
+        let mut specs = vec![Spec::Missing, Spec::Null];
+        for &u in &used_vals {
+            for &r in &reset_vals {
+                specs.push(Spec::Present(u, r));
+            }
+        }
+        let mut seen = 1000;
+        for &fh in &specs {
+            for &sd in &specs {
+                seen += 1;
+                let mut entries = Vec::new();
+                match fh {
+                    Spec::Missing => {}
+                    Spec::Null => entries.push(r#""five_hour":null"#.to_string()),
+                    Spec::Present(u, r) => entries.push(format!(r#""five_hour":{{"used_percentage":{u},"resets_at":{r}}}"#)),
+                }
+                match sd {
+                    Spec::Missing => {}
+                    Spec::Null => entries.push(r#""seven_day":null"#.to_string()),
+                    Spec::Present(u, r) => entries.push(format!(r#""seven_day":{{"used_percentage":{u},"resets_at":{r}}}"#)),
+                }
+                let json = format!(r#"{{"rate_limits":{{{}}}}}"#, entries.join(","));
+                let got = claude(&json, seen);
+                match (fh, sd) {
+                    (Spec::Missing | Spec::Null, Spec::Missing | Spec::Null) => {
+                        assert_eq!(got, None, "{json}");
+                    }
+                    _ => {
+                        let expected_fh = match fh {
+                            Spec::Present(u, r) => win(u, r, 5 * 3600),
+                            Spec::Missing | Spec::Null => win(0.0, 0, 5 * 3600),
+                        };
+                        let expected_sd = match sd {
+                            Spec::Present(u, r) => win(u, r, 7 * DAY),
+                            Spec::Missing | Spec::Null => win(0.0, 0, 7 * DAY),
+                        };
+                        let plan = got.unwrap_or_else(|| panic!("expected Some for {json}"));
+                        assert_eq!((plan.id.as_str(), plan.seen), ("claude", seen));
+                        assert_eq!(plan.windows, [expected_fh, expected_sd], "{json}");
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn merge_newer_statusline_without_five_hour_keeps_zero_five_hour_window() {
+        let app = || claude_app(APP, 101_000).unwrap();
+        let newer = || claude(r#"{"rate_limits":{"seven_day":{"used_percentage":40,"resets_at":200000}}}"#, 102_000).unwrap();
+        for all in [vec![app(), newer()], vec![newer(), app()]] {
+            let m = merge(all);
+            assert_eq!(m.len(), 1);
+            assert_eq!(m[0].seen, 102_000);
+            assert_eq!(m[0].windows, [win(0.0, 0, 5 * 3600), win(40.0, 200_000, 7 * DAY)]);
+        }
     }
     #[test]
     fn reads_the_last_codex_line() {
