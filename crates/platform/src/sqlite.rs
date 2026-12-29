@@ -16,6 +16,7 @@ extern "system" {
     fn sqlite3_finalize(st: *mut c_void) -> c_int;
 }
 const READONLY: c_int = 1;
+const URI: c_int = 0x40;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
 
@@ -28,6 +29,15 @@ impl Db {
         // It has to be closed even when opening it failed.
         let mut db = Db(null_mut());
         let ok = unsafe { sqlite3_open_v2(path.as_ptr(), &mut db.0, READONLY, null()) } == 0;
+        ok.then_some(db)
+    }
+    /// For a database nobody has open: reads the file as it is and puts nothing beside it. Without this
+    /// SQLite makes `-wal` and `-shm` files in the folder of the other program.
+    pub fn open_closed(path: &Path) -> Option<Db> {
+        let plain = path.to_str()?.replace('%', "%25").replace('?', "%3f").replace('#', "%23").replace('\\', "/");
+        let uri = CString::new(format!("file:///{plain}?immutable=1")).ok()?;
+        let mut db = Db(null_mut());
+        let ok = unsafe { sqlite3_open_v2(uri.as_ptr(), &mut db.0, READONLY | URI, null()) } == 0;
         ok.then_some(db)
     }
     /// Every value as text, nothing as an empty one. `arg` stands for `?1`. `None` when the

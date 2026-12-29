@@ -697,6 +697,10 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
+                // Only the panel shows the tokens, and counting them means going through a lot of files.
+                if self.panel() == Some(&What::Widget(Island::Ai)) {
+                    jobs::spent(&self.link, &self.st.cfg.ai);
+                }
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Alarm => {
@@ -1168,6 +1172,13 @@ impl App {
                 let all: Vec<(&str, usage::Window)> = self.st.accounts.iter().flat_map(|p| p.windows.iter().map(|w| (p.id.as_str(), w.clone()))).collect();
                 self.alarm.ringing(&all, util::now());
                 self.demand();
+            }
+            Msg::Spent(spent) => {
+                let spent = Some(spent);
+                if st.spent != spent {
+                    st.spent = spent;
+                    self.dirty |= topic::LIMITS;
+                }
             }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {

@@ -398,6 +398,10 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
+            Act::SpentSpan(i) => {
+                self.st.spent_span = i.min(smooth_core::tokens::SPANS.len() - 1);
+                self.dirty |= topic::LIMITS;
+            }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {

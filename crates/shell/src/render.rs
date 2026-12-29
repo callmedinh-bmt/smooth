@@ -691,6 +691,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("antigravity-gemini", "Antigravity Gemini", "Antigravity", vec![win("", 12.0, 10800, 18000), win("", 36.0, 3 * 86400, 7 * 86400)], 0),
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, antigravity: true, ..Default::default() };
+    let tok = |input, output, cached| smooth_core::tokens::Tokens { input, output, cached };
+    st.spent = Some([
+        Some([tok(1_200_000, 86_000, 14_000_000), tok(8_400_000, 620_000, 92_000_000), tok(31_000_000, 2_100_000, 340_000_000)]),
+        Some([tok(0, 0, 0), tok(420_000, 35_000, 1_800_000), tok(2_900_000, 210_000, 12_000_000)]),
+        Some([tok(300_000, 21_000, 2_100_000), tok(1_900_000, 140_000, 14_500_000), tok(7_200_000, 510_000, 58_000_000)]),
+    ]);
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

@@ -57,6 +57,7 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    Spent(smooth_core::tokens::Spent),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -421,6 +422,32 @@ pub fn agents(link: &Link) {
     thread("agents", move || {
         let rows = os::agents::root().and_then(|r| os::agents::read(&r));
         link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
+    });
+}
+/// Counts the tokens the tools wrote down, apart from `limits` as the first look takes a while.
+pub fn spent(link: &Link, cfg: &smooth_core::config::Ai) {
+    let (link, cfg) = (link.clone(), cfg.clone());
+    thread("spent", move || {
+        // Avoid overlapping scans while allowing the UI thread to return immediately.
+        static CACHE: Mutex<Option<crate::spend::Cache>> = Mutex::new(None);
+        let Ok(mut slot) = CACHE.try_lock() else { return };
+        let profile = || std::env::var_os("USERPROFILE").map(PathBuf::from);
+        let claude =
+            cfg.claude.then(|| std::env::var_os("CLAUDE_CONFIG_DIR").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(profile()?.join(".claude"))).map(|p| p.join("projects"))).flatten();
+        let codex = cfg.codex.then(codex_home).flatten().map(|p| p.join("sessions"));
+        let antigravity = cfg
+            .antigravity
+            .then(profile)
+            .flatten()
+            .map(|p| {
+                let g = p.join(".gemini");
+                vec![g.join("antigravity").join("conversations"), g.join("antigravity-cli").join("conversations")]
+            })
+            .unwrap_or_default();
+        let roots = crate::spend::Roots { claude, codex, antigravity };
+        let cache = slot.get_or_insert_with(crate::spend::Cache::default);
+        let spent = crate::spend::scan(cache, &roots, os::util::now(), |t| to_local(t).div_euclid(date::DAY));
+        link.send(Msg::Spent(spent));
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.

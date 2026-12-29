@@ -55,6 +55,7 @@ its file is, or uninstalls it.
 green, yellow or orange by how much is used. At 92 %, or when it will not last until the reset, it turns red, and the island shakes every five seconds until you look. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it), the Claude app, Claude Code, Codex, Antigravity (via `agy usage`), or [any file or address of your own](#limits-from-anywhere).
+The same panel counts the tokens Claude Code, Codex and Antigravity used on this PC.
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.

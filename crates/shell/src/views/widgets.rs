@@ -2,9 +2,11 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
+use smooth_core::tokens::{compact, Tokens, SPANS};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
@@ -47,7 +49,17 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
                 let rows: f32 = if st.stats.disks.is_empty() { 72.0 } else { st.stats.disks.len() as f32 * DISK_ROW };
                 (330.0, (PAD * 2.0 + 34.0 + rows + 40.0).min(max))
             }
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
+            Island::Ai => {
+                let (ph, th) = (plans_height(st), tokens_height(st));
+                let inner = match (ph == 0.0, th == 0.0) {
+                    (true, true) => 210.0,
+                    (true, false) => th + 46.0,
+                    (false, true) => ph - 10.0,
+                    (false, false) => ph + th,
+                };
+                // Tall enough for three accounts and the token card below them, where the screen allows it.
+                (404.0, (PAD * 2.0 + 34.0 + inner).min(max).min(880.0))
+            }
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -499,6 +511,68 @@ fn plans_height(st: &State) -> f32 {
     plans(st).map(|p| plan_height(p, utc(st))).sum()
 }
 
+const TOKEN_TOOLS: [&str; 3] = ["Claude", "Codex", "Antigravity"];
+
+fn tokens_height(st: &State) -> f32 {
+    let Some(spent) = &st.spent else { return 76.0 };
+    let rows = spent.iter().filter(|x| x.is_some()).count();
+    if rows == 0 {
+        0.0
+    } else {
+        143.0 + rows as f32 * 24.0
+    }
+}
+
+fn tokens_card(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    ui.card(r);
+    let mut q = r.inset(15.0, 13.0);
+    ui.text(tr("Tokens"), q.cut_top(22.0), 14.0, 600, c.text);
+    let Some(spent) = &st.spent else {
+        q.cut_top(6.0);
+        ui.text(tr("Counting…"), q.cut_top(22.0), 13.0, 400, c.dim);
+        return;
+    };
+    let span = st.spent_span.min(SPANS.len() - 1);
+    q.cut_top(10.0);
+    let tabs = q.cut_top(26.0);
+    for (i, (r, label)) in tabs.columns(3, 4.0).into_iter().zip([tr("Today"), tr("7 days"), tr("30 days")]).enumerate() {
+        let on = i == span;
+        ui.p.fill(r, 8.0, if on { c.accent } else { c.track });
+        ui.center(label, r, 12.0, if on { 600 } else { 400 }, if on { c.on_accent } else { c.dim });
+        ui.spot(r, label, 8.0, Act::SpentSpan(i)).role = Role::Radio(on);
+    }
+    q.cut_top(10.0);
+    let comma = smooth_core::i18n::decimal_comma();
+    let row = |ui: &Ui, mut r: Rect, name: &str, cols: [&str; 4], size: f32, weight: u16, col: Color, last: Color| {
+        let cw = 62.0;
+        let tot = r.cut_right(cw);
+        let cache = r.cut_right(cw);
+        let out = r.cut_right(cw);
+        let inp = r.cut_right(cw);
+        if !name.is_empty() {
+            ui.text(name, r, size, weight, col);
+        }
+        ui.right(cols[0], inp, size, weight, col);
+        ui.right(cols[1], out, size, weight, col);
+        ui.right(cols[2], cache, size, weight, col);
+        ui.right(cols[3], tot, size, if weight > 400 { weight } else { 600 }, last);
+    };
+    row(ui, q.cut_top(20.0), "", [tr("Input"), tr("Output"), tr("Cache"), tr("Total")], 11.5, 400, c.faint, c.faint);
+    let mut sum = Tokens::default();
+    for (name, tool) in TOKEN_TOOLS.into_iter().zip(spent) {
+        let Some(spans) = tool else { continue };
+        let t = spans[span];
+        sum.add(t);
+        let vals = [compact(t.input, comma), compact(t.output, comma), compact(t.cached, comma), compact(t.total(), comma)];
+        row(ui, q.cut_top(24.0), name, [&vals[0], &vals[1], &vals[2], &vals[3]], 13.0, 400, c.dim, c.text);
+    }
+    let line = q.cut_top(7.0);
+    ui.p.fill(rect(line.x, line.y + 3.0, line.w, 1.0), 0.5, c.track);
+    let vals = [compact(sum.input, comma), compact(sum.output, comma), compact(sum.cached, comma), compact(sum.total(), comma)];
+    row(ui, q.cut_top(22.0), tr("Total"), [&vals[0], &vals[1], &vals[2], &vals[3]], 13.0, 600, c.text, c.text);
+}
+
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
@@ -508,13 +582,21 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
-    if plans(st).next().is_none() {
+    let (ph, th) = (plans_height(st), tokens_height(st));
+    if ph == 0.0 && th == 0.0 {
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st)));
+    if ph == 0.0 {
+        let foot = a.cut_bottom(36.0);
+        a.cut_bottom(10.0);
+        ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
+        ui.out.body = Some((a, th));
+        return;
+    }
+    ui.out.body = Some((a, if th > 0.0 { ph + th } else { ph - 10.0 }));
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
@@ -744,6 +826,10 @@ pub fn body(ui: &mut Ui, w: &What) {
         for p in &all {
             let r = a.cut_top(plan_height(p, utc(st)));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
+        }
+        let th = tokens_height(st);
+        if th > 0.0 {
+            tokens_card(ui, a.cut_top(th));
         }
         return;
     }

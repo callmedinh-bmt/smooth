@@ -211,6 +211,10 @@ The parser accepts any bytes without panicking.
 
 ## Limits and faces
 
+Token counts (`core/tokens.rs`, `shell/spend.rs`) come from the transcripts of Claude Code and Codex and the conversation
+databases of Antigravity, the last 31 days of them, and only while the AI panel is open. What was read is remembered, so only the
+first look takes seconds. A database without a `-wal` file is opened as immutable: the usual way would create files beside it.
+
 Plan limits are read, never asked for — with one exception: when enabled, Antigravity is asked via `agy usage` at most once every five minutes. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
 `~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
 line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), what `agy usage` prints, and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
