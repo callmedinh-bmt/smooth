@@ -59,8 +59,16 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:5px 10px
 <li>Mỗi lệnh có timeout 30 giây (trừ luồng log build đang chạy: kết thúc khi build xong, và bị kill khi tắt island, Docker tắt hoặc thoát app), không hiện cửa sổ console. Lỗi đọc thì giữ số liệu cũ một lần, sau đó báo Docker tắt.</li>
 </ul>
 
+<h2>Dừng cả project và dọn dẹp</h2>
+<ul>
+<li>Đầu thẻ mỗi project Compose đang có container chạy: nút "Dừng hết", bấm lần hai mới chạy <code>docker stop &lt;id&gt; …</code> (không phải <code>down</code>). Nhóm "Khác" không có nút này.</li>
+<li>Cuối bảng, dưới dòng dung lượng: hai nút đỏ "Dọn build cache" (<code>docker builder prune -f</code>) và "System prune" (<code>docker system prune -f</code>). Không dùng <code>-a</code>, không dùng <code>--volumes</code>.</li>
+<li>Cả hai phải bấm lần hai trong 3 giây. Lần chờ xác nhận hiện dòng cảnh báo: build cache "Xoá build cache không dùng, lần build sau sẽ chậm hơn"; system prune "Xoá mọi container đã dừng, network và image thừa".</li>
+<li>Đang chạy thì khoá cả hai nút, ghi "Đang dọn…". Xong thì ghi dung lượng lấy lại được (dòng <code>Total reclaimed space</code> hoặc <code>Total</code>) trong 10 giây rồi đọc lại dung lượng; lỗi thì hiện dòng đầu của thông báo. Timeout 10 phút.</li>
+</ul>
+
 <h2>Ngoài phạm vi</h2>
-<p>Xoá container / image / volume, prune, start/stop cả project, huỷ build, biểu đồ theo thời gian, thông báo khi build xong, Kubernetes, Docker ở máy khác.</p>
+<p>Xoá lẻ container / image, xoá volume, <code>compose down</code>, bật cả project, huỷ build, biểu đồ theo thời gian, thông báo khi build xong, Kubernetes, Docker ở máy khác.</p>
 
 <h2>Kiểm tra</h2>
 <p>Phần đọc output (ps, stats, history, log build, system df) nằm trong <code>crates/core/src/docker.rs</code> và có test bằng output thật. Gọi lệnh ở <code>crates/shell</code>. Dựng ảnh bằng <code>--render</code> để soi giao diện, rồi bấm thử trên app thật. Không cần k6 (không có API hay database). Để người làm quyết: tên hàm, cách chia thread, biểu tượng island.</p>
