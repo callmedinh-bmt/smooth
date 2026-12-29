@@ -78,6 +78,35 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
+pub const DOCKER_BLUE: Color = smooth_core::color::rgb(0x2496ed);
+
+/// Docker's whale with its containers, drawn on a 24×17 grid and fitted into `r`.
+pub fn whale(ui: &Ui, r: Rect, col: Color) {
+    let k = (r.w / 24.0).min(r.h / 17.0);
+    let (x, y) = (r.x + (r.w - 24.0 * k) / 2.0, r.y + (r.h - 17.0 * k) / 2.0);
+    let p = |u: f32, v: f32| (x + u * k, y + v * k);
+    for (row, columns) in [(0.0, &[3][..]), (1.0, &[1, 2, 3]), (2.0, &[0, 1, 2, 3, 4])] {
+        for &i in columns {
+            let (bx, by) = p(2.0 + i as f32 * 2.9, row * 2.7);
+            ui.p.fill(rect(bx, by, 2.4 * k, 2.2 * k), 0.3 * k, col);
+        }
+    }
+    // Back, spout, tail, belly, chin; a straight side is a curve with its handles on its ends.
+    ui.p.blob(
+        p(0.3, 8.4),
+        &[
+            [p(0.3, 8.4), p(17.6, 8.4), p(17.6, 8.4)],
+            [p(17.2, 6.6), p(17.8, 4.9), p(18.9, 4.0)],
+            [p(20.2, 5.0), p(20.7, 6.1), p(20.7, 7.3)],
+            [p(21.8, 6.9), p(22.9, 7.1), p(23.9, 7.7)],
+            [p(23.0, 9.5), p(21.6, 10.3), p(19.9, 10.3)],
+            [p(17.6, 15.2), p(13.6, 16.9), p(8.8, 16.9)],
+            [p(3.2, 16.9), p(0.1, 13.6), p(0.3, 8.4)],
+        ],
+        col,
+    );
+}
+
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
@@ -810,7 +839,10 @@ fn docker_panel(ui: &mut Ui, mut a: Rect) {
     } else {
         String::new()
     };
-    title(ui, &mut a, "Docker", &right);
+    whale(ui, rect(a.x, a.y + 3.0, 24.0, 17.0), DOCKER_BLUE);
+    let mut head = rect(a.x + 32.0, a.y, a.w - 32.0, a.h);
+    title(ui, &mut head, "Docker", &right);
+    a.cut_top(a.h - head.h);
     if st.docker.up == Some(true) && !st.docker.containers.is_empty() {
         let mut cpu = 0.0f32;
         let mut mem = 0u64;

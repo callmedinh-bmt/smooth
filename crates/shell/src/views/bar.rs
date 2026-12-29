@@ -488,7 +488,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Docker => {
             if st.docker.up != Some(true) {
                 if f.ui.is_some() {
-                    f.icon('\u{E7B8}', 13.5, c.dim);
+                    f.add(21.0, |ui, r| super::widgets::whale(ui, r, c.dim));
                 } else {
                     f.x = 0.0;
                 }
@@ -497,7 +497,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let running = st.docker.containers.iter().filter(|c| c.running()).count();
             let sick = st.docker.containers.iter().filter(|c| c.sick()).count();
             let builds: Vec<_> = st.docker.builds.iter().filter(|e| e.build.outcome == smooth_core::docker::Outcome::Running).collect();
-            f.icon('\u{E7B8}', 13.5, c.dim);
+            f.add(21.0, |ui, r| super::widgets::whale(ui, r, super::widgets::DOCKER_BLUE));
             f.gap(7.0);
             match builds.as_slice() {
                 [only] => {
