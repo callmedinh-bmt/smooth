@@ -455,8 +455,7 @@ pub fn spent(link: &Link, cfg: &smooth_core::config::Ai) {
             (crate::spend::Cache::default(), smooth_core::tokens::ledger(&text))
         });
         let profile = || std::env::var_os("USERPROFILE").map(PathBuf::from);
-        let claude =
-            cfg.claude.then(|| std::env::var_os("CLAUDE_CONFIG_DIR").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(profile()?.join(".claude"))).map(|p| p.join("projects"))).flatten();
+        let claude = cfg.claude.then(|| claude_dir().map(|p| p.join("projects"))).flatten();
         let codex = cfg.codex.then(codex_home).flatten().map(|p| p.join("sessions"));
         let antigravity = cfg
             .antigravity
@@ -487,6 +486,10 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.claude {
             all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
             all.extend(app.and_then(claude_app));
+            // Only for who has connected Claude Code: it asks with that login.
+            if crate::install::claude_ready() {
+                all.extend(claude_api());
+            }
         }
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
@@ -592,6 +595,26 @@ fn fetched(url: &str) -> String {
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
+}
+fn claude_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".claude")))
+}
+/// Asks Anthropic what the status line only tells after an answer. The address is not documented, so the other ways stay.
+fn claude_api() -> Option<Plan> {
+    // Token, when it was last asked, and the last good answer. Asking often gets refused.
+    static KEPT: Mutex<Option<(String, Instant, Option<Plan>)>> = Mutex::new(None);
+    let login = std::fs::read_to_string(claude_dir()?.join(".credentials.json")).ok()?;
+    let token = usage::claude_token(&login, os::util::now())?;
+    let mut kept = KEPT.lock().unwrap();
+    if let Some(k) = kept.as_ref().filter(|k| k.0 == token && k.1.elapsed().as_secs() < 290) {
+        return k.2.clone();
+    }
+    let headers = format!("Authorization: Bearer {token}\r\nanthropic-beta: oauth-2025-04-20");
+    let answer = os::web::get_with("https://api.anthropic.com/api/oauth/usage", &headers).ok();
+    let before = kept.take().filter(|k| k.0 == token).and_then(|k| k.2);
+    let plan = answer.and_then(|a| usage::claude_api(&a, os::util::now())).or(before);
+    *kept = Some((token, Instant::now(), plan.clone()));
+    plan
 }
 type Dated = (std::time::SystemTime, PathBuf);
 /// In the folder of the Claude app: there is one for each edition of it.
@@ -711,5 +734,16 @@ mod tests {
         let out = run_antigravity(&big.0);
         assert!(out.is_some(), "process with ~100 KiB stdout deadlocked/timed out after {:?}", start.elapsed());
         assert!(out.unwrap().lines().count() >= 1200);
+    }
+
+    #[test]
+    #[ignore]
+    fn claude_api_answers_for_real() {
+        let plan = claude_api().expect("claude_api should return Some");
+        let lengths: Vec<i64> = plan.windows.iter().map(|w| w.length).collect();
+        assert_eq!(lengths, vec![5 * 3600, 7 * 86400]);
+        for w in &plan.windows {
+            assert!(w.resets_at > 0 || w.used == 0.0, "unexpected window: {w:?}");
+        }
     }
 }
