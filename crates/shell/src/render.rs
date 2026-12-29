@@ -489,7 +489,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Docker, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -708,5 +708,40 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
+    {
+        use smooth_core::docker::{Build, Container, Disk, Health, Outcome, State as CState, Step, Usage};
+        let ctr = |id: &str, name: &str, project: &str, service: &str, image: &str, ports: &str, status: &str, state, health| Container {
+            id: id.into(),
+            name: name.into(),
+            project: project.into(),
+            service: service.into(),
+            image: image.into(),
+            ports: ports.into(),
+            status: status.into(),
+            state,
+            health,
+        };
+        st.docker.up = Some(true);
+        st.docker.builds = vec![BuildEntry {
+            build: Build { reference: "ref-backend-1".into(), name: "backend".into(), outcome: Outcome::Running, created: utc - 41, completed: 0 },
+            step: Some(Step { stage: "builder".into(), done: 3, total: 4, text: "RUN pnpm build".into() }),
+            ended_at: None,
+        }];
+        st.docker.containers = vec![
+            ctr("aaa111222333", "scansys-postgres-1", "scansys", "postgres", "postgres:16-alpine", "0.0.0.0:5432->5432/tcp", "Up 2 hours (healthy)", CState::Running, Health::Healthy),
+            ctr("bbb111222333", "scansys-api-1", "scansys", "api", "scansys/api:dev", "0.0.0.0:3000->3000/tcp", "Up 18 minutes (unhealthy)", CState::Running, Health::Unhealthy),
+            ctr("ccc111222333", "scansys-worker-1", "scansys", "worker", "scansys/worker:dev", "", "Exited (1) 3 hours ago", CState::Exited, Health::Unknown),
+            ctr("ddd111222333", "itmc-hub-web-1", "itmc-hub", "web", "itmc/web:latest", "", "Exited (0) 2 days ago", CState::Exited, Health::Unknown),
+            ctr("eee111222333", "itmc-hub-api-1", "itmc-hub", "api", "itmc/api:latest", "", "Exited (0) 2 days ago", CState::Exited, Health::Unknown),
+            ctr("fff111222333", "itmc-hub-db-1", "itmc-hub", "db", "postgres:16", "", "Exited (0) 2 days ago", CState::Exited, Health::Unknown),
+            ctr("ggg111222333", "itmc-hub-redis-1", "itmc-hub", "redis", "redis:7-alpine", "", "Exited (0) 2 days ago", CState::Exited, Health::Unknown),
+        ];
+        st.docker.usage = vec![
+            Usage { id: "aaa111222333".into(), cpu: 0.1, mem_used: 260 * MB, mem_limit: GB, net: "1.2MB / 840kB".into(), disk: "12MB / 4MB".into(), pids: 8 },
+            Usage { id: "bbb111222333".into(), cpu: 41.0, mem_used: 120 * MB, mem_limit: 512 * MB, net: "4.5MB / 2.1MB".into(), disk: "0B / 0B".into(), pids: 14 },
+        ];
+        st.docker.disk = Some(Disk { images: "19.6 GB".into(), volumes: "12 GB".into(), cache: "25.4 GB".into() });
+        st.docker.confirm = Some(("bbb111222333".into(), ContainerAction::Stop, Instant::now()));
+    }
     st
 }

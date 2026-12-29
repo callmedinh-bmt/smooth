@@ -104,6 +104,29 @@ fn detail(st: &State, i: Island) -> String {
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
+        Island::Docker => {
+            let running = st.docker.containers.iter().filter(|c| c.running()).count();
+            let sick = st.docker.containers.iter().filter(|c| c.sick()).count();
+            let builds: Vec<_> = st.docker.builds.iter().filter(|e| e.build.outcome == smooth_core::docker::Outcome::Running).collect();
+            let mut parts = Vec::new();
+            match builds.as_slice() {
+                [only] => {
+                    if let Some(step) = only.step.as_ref().filter(|s| s.total > 0) {
+                        parts.push(tr("build {}").replace("{}", &format!("{}/{}", step.done, step.total)));
+                    } else {
+                        parts.push(tr("Building").to_string());
+                    }
+                }
+                many if !many.is_empty() => {
+                    parts.push(tr("{} builds").replace("{}", &many.len().to_string()));
+                }
+                _ => parts.push(tr("{} running").replace("{}", &running.to_string())),
+            }
+            if sick > 0 {
+                parts.push(plural(sick as u64, "error", "errors"));
+            }
+            parts.join(" · ")
+        }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
     }
@@ -458,6 +481,40 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
+        }
+        Island::Docker => {
+            if st.docker.up != Some(true) {
+                f.x = 0.0;
+                return;
+            }
+            let running = st.docker.containers.iter().filter(|c| c.running()).count();
+            let sick = st.docker.containers.iter().filter(|c| c.sick()).count();
+            let builds: Vec<_> = st.docker.builds.iter().filter(|e| e.build.outcome == smooth_core::docker::Outcome::Running).collect();
+            f.icon('\u{E7B8}', 13.5, c.dim);
+            f.gap(7.0);
+            match builds.as_slice() {
+                [only] => {
+                    let label = if let Some(step) = only.step.as_ref().filter(|s| s.total > 0) {
+                        tr("build {}").replace("{}", &format!("{}/{}", step.done, step.total))
+                    } else {
+                        tr("Building").to_string()
+                    };
+                    f.text(&label, 12.5, 600, c.text);
+                }
+                many if !many.is_empty() => {
+                    let label = tr("{} builds").replace("{}", &many.len().to_string());
+                    f.text(&label, 12.5, 600, c.text);
+                }
+                _ => {
+                    f.sized(&running.to_string(), "88", 13.0, 600, c.text);
+                }
+            }
+            if sick > 0 {
+                f.gap(5.0);
+                f.text("·", 12.5, 400, c.faint);
+                f.gap(5.0);
+                f.text(&plural(sick as u64, "error", "errors"), 12.5, 600, c.bad);
+            }
         }
         Island::Wallpaper => {
             f.x = 5.0;

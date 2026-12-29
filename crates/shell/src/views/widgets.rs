@@ -60,6 +60,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
                 // Tall enough for three accounts and the token card below them, where the screen allows it.
                 (404.0, (PAD * 2.0 + 34.0 + inner).min(max).min(880.0))
             }
+            Island::Docker => {
+                let head = if st.docker.up == Some(true) && !st.docker.containers.is_empty() { 54.0 } else { 30.0 };
+                let inner = docker_body_h(st);
+                (DOCKER_W, (PAD * 2.0 + head + inner).min(max).min(880.0))
+            }
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -184,6 +189,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::Ai => limits(ui, a),
+        Island::Docker => docker_panel(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -677,6 +683,384 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
 }
 
+const DOCKER_W: f32 = 368.0;
+const DOCKER_GAP: f32 = 10.0;
+const DOCKER_CARD_PX: f32 = 13.0;
+const DOCKER_CARD_PY: f32 = 11.0;
+
+fn docker_find_usage<'a>(st: &'a State, id: &str) -> Option<&'a smooth_core::docker::Usage> {
+    st.docker
+        .usage
+        .iter()
+        .find(|u| u.id == id || (!u.id.is_empty() && (id.starts_with(&u.id) || u.id.starts_with(id))))
+}
+
+fn docker_fmt_cpu(cpu: f32) -> String {
+    let s = if cpu >= 10.0 || (cpu - cpu.round()).abs() < 0.05 { format!("{cpu:.0}") } else { format!("{cpu:.1}") };
+    if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }
+}
+
+fn docker_fmt_elapsed(secs: i64) -> String {
+    let s = secs.max(0);
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+fn docker_group_all_stopped(g: &smooth_core::docker::Group) -> bool {
+    !g.containers.is_empty() && g.containers.iter().all(|c| !c.running() && !c.sick())
+}
+
+fn docker_build_card_h(e: &BuildEntry) -> f32 {
+    let mut h = DOCKER_CARD_PY * 2.0 + 18.0 + 22.0; // status sub + name/elapsed line
+    if e.step.is_some() {
+        h += 18.0;
+    }
+    if e.step.as_ref().is_some_and(|s| s.total > 0) || e.build.outcome == smooth_core::docker::Outcome::Running {
+        h += 12.0; // gap + 6px bar
+    }
+    h
+}
+
+fn docker_container_h(st: &State, c: &smooth_core::docker::Container) -> f32 {
+    let mut h = 12.0 + 24.0 + 17.0; // vertical padding + title row + sub row
+    if st.docker.errors.contains_key(&c.id) {
+        h += 17.0;
+    }
+    if st.docker.expanded.as_deref() == Some(c.id.as_str()) {
+        let mut lines = 2usize; // image + status/uptime
+        if !c.ports.is_empty() {
+            lines += 1;
+        }
+        if let Some(u) = docker_find_usage(st, &c.id) {
+            if !u.net.is_empty() {
+                lines += 1;
+            }
+            if !u.disk.is_empty() {
+                lines += 1;
+            }
+            if u.pids > 0 {
+                lines += 1;
+            }
+        }
+        h += 6.0 + lines as f32 * 16.0;
+    }
+    h
+}
+
+fn docker_group_card_h(st: &State, g: &smooth_core::docker::Group) -> f32 {
+    let stopped = docker_group_all_stopped(g);
+    if stopped && !st.docker.open_projects.contains(&g.project) {
+        return 42.0;
+    }
+    let rows_h: f32 = g.containers.iter().map(|c| docker_container_h(st, c)).sum();
+    DOCKER_CARD_PY * 2.0 + 18.0 + 2.0 + rows_h
+}
+
+fn docker_disk_line(d: &smooth_core::docker::Disk) -> String {
+    let mut parts = Vec::new();
+    if !d.images.is_empty() {
+        parts.push(format!("Image {}", d.images));
+    }
+    if !d.volumes.is_empty() {
+        parts.push(format!("Volume {}", d.volumes));
+    }
+    if !d.cache.is_empty() {
+        parts.push(format!("{} {}", tr("Build cache"), d.cache));
+    }
+    parts.join(" · ")
+}
+
+fn docker_body_h(st: &State) -> f32 {
+    if st.docker.up != Some(true) {
+        return 52.0;
+    }
+    if st.docker.containers.is_empty() && st.docker.builds.is_empty() {
+        return 52.0;
+    }
+    let mut h = 0.0;
+    for e in &st.docker.builds {
+        if h > 0.0 {
+            h += DOCKER_GAP;
+        }
+        h += docker_build_card_h(e);
+    }
+    let groups = smooth_core::docker::groups(st.docker.containers.clone());
+    for g in &groups {
+        if h > 0.0 {
+            h += DOCKER_GAP;
+        }
+        h += docker_group_card_h(st, g);
+    }
+    if st.docker.disk.as_ref().is_some_and(|d| !docker_disk_line(d).is_empty()) {
+        h += 12.0 + 20.0;
+    }
+    h
+}
+
+fn docker_panel(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let running = st.docker.containers.iter().filter(|x| x.running()).count();
+    let stopped = st.docker.containers.len().saturating_sub(running);
+    let right = if st.docker.up == Some(true) && !st.docker.containers.is_empty() {
+        format!("{} · {}", tr("{} running").replace("{}", &running.to_string()), tr("{} stopped").replace("{}", &stopped.to_string()))
+    } else {
+        String::new()
+    };
+    title(ui, &mut a, "Docker", &right);
+    if st.docker.up == Some(true) && !st.docker.containers.is_empty() {
+        let cpu: f32 = st.docker.usage.iter().map(|u| u.cpu).sum();
+        let mem: u64 = st.docker.usage.iter().map(|u| u.mem_used).sum();
+        let summary = format!("CPU {}% · RAM {}", docker_fmt_cpu(cpu), bytes(mem));
+        ui.text(&summary, a.cut_top(18.0), 12.0, 400, c.dim);
+        a.cut_top(8.0);
+    }
+    ui.out.body = Some((a, docker_body_h(st)));
+}
+
+fn docker_body(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    match st.docker.up {
+        None => {
+            let r = a.cut_top(46.0);
+            ui.card(r);
+            ui.text(tr("Reading Docker…"), r.inset(DOCKER_CARD_PX, 0.0), 12.5, 400, c.dim);
+            return;
+        }
+        Some(false) => {
+            let r = a.cut_top(46.0);
+            ui.card(r);
+            ui.text(tr("Docker is off."), r.inset(DOCKER_CARD_PX, 0.0), 12.5, 400, c.dim);
+            return;
+        }
+        Some(true) => {}
+    }
+    if st.docker.containers.is_empty() && st.docker.builds.is_empty() {
+        let r = a.cut_top(46.0);
+        ui.card(r);
+        ui.text(tr("No containers yet."), r.inset(DOCKER_CARD_PX, 0.0), 12.5, 400, c.dim);
+        return;
+    }
+
+    let now_utc = utc(st);
+    for (idx, e) in st.docker.builds.iter().enumerate() {
+        if idx > 0 {
+            a.cut_top(DOCKER_GAP);
+        }
+        let h = docker_build_card_h(e);
+        docker_build_card(ui, a.cut_top(h), e, now_utc);
+    }
+
+    let groups = smooth_core::docker::groups(st.docker.containers.clone());
+    for (idx, g) in groups.iter().enumerate() {
+        if idx > 0 || !st.docker.builds.is_empty() {
+            a.cut_top(DOCKER_GAP);
+        }
+        let h = docker_group_card_h(st, g);
+        docker_group_card(ui, a.cut_top(h), g);
+    }
+
+    if let Some(d) = &st.docker.disk {
+        let line = docker_disk_line(d);
+        if !line.is_empty() {
+            a.cut_top(12.0);
+            ui.text(&line, a.cut_top(20.0).inset(2.0, 0.0), 12.0, 400, c.dim);
+        }
+    }
+}
+
+fn docker_build_card(ui: &mut Ui, r: Rect, e: &BuildEntry, now_utc: i64) {
+    use smooth_core::docker::Outcome;
+    let c = ui.c;
+    let b = &e.build;
+    ui.card(r);
+    let mut q = r.inset(DOCKER_CARD_PX, DOCKER_CARD_PY);
+    let (state_text, fill_col) = match b.outcome {
+        Outcome::Running => (tr("Building"), c.accent),
+        Outcome::Done => (tr("Build done"), c.good),
+        Outcome::Failed => (tr("Build failed"), c.bad),
+    };
+    ui.text(state_text, q.cut_top(18.0), 12.0, 400, if b.outcome == Outcome::Failed { c.bad } else { c.dim });
+
+    let mut head = q.cut_top(22.0);
+    let elapsed = if b.created > 0 {
+        let end = if b.outcome == Outcome::Running { now_utc } else { b.completed };
+        if end >= b.created { docker_fmt_elapsed(end - b.created) } else { String::new() }
+    } else {
+        String::new()
+    };
+    if !elapsed.is_empty() {
+        let ew = ui.p.measure(&elapsed, 12.0, 400) + 6.0;
+        ui.right(&elapsed, head.cut_right(ew), 12.0, 400, c.dim);
+    }
+    ui.text(&b.name, head, 13.5, 600, c.text);
+
+    if let Some(step) = &e.step {
+        let prefix = if step.stage.is_empty() {
+            format!("[{}/{}]", step.done, step.total)
+        } else {
+            format!("[{} {}/{}]", step.stage, step.done, step.total)
+        };
+        let line = if step.text.is_empty() { prefix } else { format!("{prefix} {}", step.text) };
+        ui.text(&line, q.cut_top(18.0), 12.0, 400, c.dim);
+    }
+
+    let frac = e.step.as_ref().filter(|s| s.total > 0).map(|s| (s.done as f32 / s.total as f32).clamp(0.0, 1.0));
+    if frac.is_some() || b.outcome == Outcome::Running {
+        q.cut_top(6.0);
+        let bar = rect(q.x, q.y, q.w, 6.0);
+        ui.p.fill(bar, 3.0, c.track);
+        let pct = frac.unwrap_or(if b.outcome == Outcome::Done { 1.0 } else { 0.0 });
+        if pct > 0.0 {
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * pct).max(6.0), 6.0), 3.0, fill_col);
+        }
+    }
+
+    ui.spot(r, &format!("{} {}", b.name, tr("Logs")), 16.0, Act::DockerBuildLogs(b.reference.clone()));
+}
+
+fn docker_group_card(ui: &mut Ui, r: Rect, g: &smooth_core::docker::Group) {
+    let (st, c) = (ui.st, ui.c);
+    let stopped = docker_group_all_stopped(g);
+    let name = if g.project.is_empty() { tr("Other") } else { g.project.as_str() };
+    ui.card(r);
+    if stopped && !st.docker.open_projects.contains(&g.project) {
+        let mut q = r.inset(DOCKER_CARD_PX, 0.0);
+        let label = format!("{name} · {}", tr("{} stopped").replace("{}", &g.containers.len().to_string()));
+        ui.right("▸", q.cut_right(16.0), 12.0, 400, c.dim);
+        ui.text(&label, q, 12.5, 400, c.dim);
+        ui.spot(r, &label, 16.0, Act::DockerProject(g.project.clone()));
+        return;
+    }
+
+    let mut q = r.inset(DOCKER_CARD_PX, DOCKER_CARD_PY);
+    let head = q.cut_top(18.0);
+    if stopped {
+        let mut h = head;
+        ui.right("▾", h.cut_right(16.0), 12.0, 400, c.dim);
+        ui.text(name, h, 12.0, 400, c.dim);
+        ui.spot(head, name, 6.0, Act::DockerProject(g.project.clone()));
+    } else {
+        ui.text(name, head, 12.0, 400, c.dim);
+    }
+    q.cut_top(2.0);
+    for ctr in &g.containers {
+        let h = docker_container_h(st, ctr);
+        docker_container_row(ui, q.cut_top(h), ctr);
+    }
+}
+
+fn docker_btn(ui: &mut Ui, r: Rect, label: &str, fg: Color, act: Act, tip: &str, disabled: bool) {
+    ui.p.fill(r, 7.0, ui.c.track);
+    ui.center(label, r, 11.5, 400, if disabled { fg.alpha(0.45) } else { fg });
+    if !disabled {
+        ui.spot(r, tip, 7.0, act);
+    }
+}
+
+fn docker_container_row(ui: &mut Ui, r: Rect, ctr: &smooth_core::docker::Container) {
+    let (st, c) = (ui.st, ui.c);
+    let mut q = r.inset(0.0, 6.0);
+    let mut top = q.cut_top(24.0);
+
+    let busy = st.docker.busy.get(&ctr.id).copied();
+    let disabled = busy.is_some();
+    let confirming = |act: ContainerAction| {
+        st.docker
+            .confirm
+            .as_ref()
+            .is_some_and(|(id, a, at)| *id == ctr.id && *a == act && at.elapsed() < std::time::Duration::from_secs(3))
+    };
+
+    // Buttons on the right (drawn right-to-left).
+    let btn_h = 22.0;
+    let btn_y = top.cy() - btn_h / 2.0;
+    let btn_gap = 4.0;
+    let mut place_btn = |top: &mut Rect, label: &str, fg: Color, act: Act, tip: &str| {
+        let w = (ui.p.measure(label, 11.5, 400) + 12.0).max(26.0);
+        let slot = top.cut_right(w);
+        docker_btn(ui, rect(slot.x, btn_y, slot.w, btn_h), label, fg, act, tip, disabled);
+        top.cut_right(btn_gap);
+    };
+    place_btn(&mut top, "≡", c.text, Act::DockerLogs(ctr.id.clone()), tr("Logs"));
+    if ctr.running() || ctr.sick() {
+        let (rl, rc) = if confirming(ContainerAction::Restart) { (tr("Restart?"), c.warn) } else { ("⟳", c.text) };
+        place_btn(&mut top, rl, rc, Act::DockerContainer(ctr.id.clone(), ContainerAction::Restart), tr("Restart container"));
+        let (sl, sc) = if confirming(ContainerAction::Stop) { (tr("Stop?"), c.warn) } else { ("■", c.text) };
+        place_btn(&mut top, sl, sc, Act::DockerContainer(ctr.id.clone(), ContainerAction::Stop), tr("Stop container"));
+    } else {
+        place_btn(&mut top, "▶", c.text, Act::DockerContainer(ctr.id.clone(), ContainerAction::Start), tr("Start container"));
+    }
+
+    // Status dot + clickable name (expands details).
+    let dot_col = if ctr.sick() {
+        c.bad
+    } else if ctr.running() {
+        c.good
+    } else {
+        c.faint
+    };
+    let name_area = top;
+    ui.p.circle(name_area.x + 4.0, name_area.cy(), 4.0, dot_col);
+    let label = if ctr.service.is_empty() { &ctr.name } else { &ctr.service };
+    ui.text(label, rect(name_area.x + 15.0, name_area.y, (name_area.w - 15.0).max(0.0), name_area.h), 13.5, 400, c.text);
+    ui.spot(name_area, label, 6.0, Act::DockerExpand(ctr.id.clone()));
+
+    // Sub line.
+    let sub = if let Some(act) = busy {
+        match act {
+            ContainerAction::Start => tr("Starting…").to_string(),
+            ContainerAction::Stop => tr("Stopping…").to_string(),
+            ContainerAction::Restart => tr("Restarting…").to_string(),
+        }
+    } else if (ctr.running() || ctr.sick()) && docker_find_usage(st, &ctr.id).is_some() {
+        let u = docker_find_usage(st, &ctr.id).unwrap();
+        let health = match ctr.health {
+            smooth_core::docker::Health::Healthy => " · healthy",
+            smooth_core::docker::Health::Unhealthy => " · unhealthy",
+            smooth_core::docker::Health::Starting => " · starting",
+            smooth_core::docker::Health::Unknown => "",
+        };
+        if u.mem_limit > 0 {
+            format!("CPU {}% · {} / {}{health}", docker_fmt_cpu(u.cpu), bytes(u.mem_used), bytes(u.mem_limit))
+        } else {
+            format!("CPU {}% · {}{health}", docker_fmt_cpu(u.cpu), bytes(u.mem_used))
+        }
+    } else {
+        ctr.status.clone()
+    };
+    ui.text(&sub, q.cut_top(17.0), 12.0, 400, c.dim);
+
+    // Optional error line.
+    if let Some((err, _)) = st.docker.errors.get(&ctr.id) {
+        let first = err.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(err.as_str());
+        ui.text(first, q.cut_top(17.0), 12.0, 400, c.bad);
+    }
+
+    // Expanded details.
+    if st.docker.expanded.as_deref() == Some(ctr.id.as_str()) {
+        q.cut_top(6.0);
+        ui.text(&format!("Image: {}", ctr.image), q.cut_top(16.0), 11.5, 400, c.dim);
+        if !ctr.ports.is_empty() {
+            ui.text(&format!("Ports: {}", ctr.ports), q.cut_top(16.0), 11.5, 400, c.dim);
+        }
+        ui.text(&format!("Status: {}", ctr.status), q.cut_top(16.0), 11.5, 400, c.dim);
+        if let Some(u) = docker_find_usage(st, &ctr.id) {
+            if !u.net.is_empty() {
+                ui.text(&format!("Network I/O: {}", u.net), q.cut_top(16.0), 11.5, 400, c.dim);
+            }
+            if !u.disk.is_empty() {
+                ui.text(&format!("Disk I/O: {}", u.disk), q.cut_top(16.0), 11.5, 400, c.dim);
+            }
+            if u.pids > 0 {
+                ui.text(&format!("PIDs: {}", u.pids), q.cut_top(16.0), 11.5, 400, c.dim);
+            }
+        }
+    }
+}
+
 fn github(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let user = &st.cfg.feeds.github;
@@ -849,6 +1233,10 @@ pub fn body(ui: &mut Ui, w: &What) {
         if th > 0.0 {
             tokens_card(ui, a.cut_top(th));
         }
+        return;
+    }
+    if *w == What::Widget(Island::Docker) {
+        docker_body(ui, a);
         return;
     }
     if *w != What::Widget(Island::Wallpaper) {
