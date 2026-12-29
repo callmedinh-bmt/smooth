@@ -239,18 +239,38 @@ fn builds_parses_real_history_completed_running_and_failed() {
     assert_eq!(
         got,
         vec![
-            Build { reference: "desktop-linux/desktop-linux/runningref00001".into(), name: "backend".into(), outcome: Outcome::Running, created: 1_798_485_341, completed: 0 },
-            Build { reference: "desktop-linux/desktop-linux/r7olyi0dxq2vpjpjwjzly1z0n".into(), name: "frontend".into(), outcome: Outcome::Done, created: 1_798_485_301, completed: 1_798_485_341 },
-            Build {
-                reference: "desktop-linux/desktop-linux/r7olyi0dxq2vpjpjwjzly1z0n".into(),
-                name: "r7olyi0dxq2v".into(),
-                outcome: Outcome::Failed,
-                created: 1_709_208_000,
-                completed: 1_709_208_000,
-            },
+            Build { reference: "runningref00001".into(), name: "backend".into(), outcome: Outcome::Running, created: 1_798_485_341, completed: 0 },
+            Build { reference: "r7olyi0dxq2vpjpjwjzly1z0n".into(), name: "frontend".into(), outcome: Outcome::Done, created: 1_798_485_301, completed: 1_798_485_341 },
+            Build { reference: "r7olyi0dxq2vpjpjwjzly1z0n".into(), name: "r7olyi0dxq2v".into(), outcome: Outcome::Failed, created: 1_709_208_000, completed: 1_709_208_000 },
             Build { reference: "shortref".into(), name: "shortref".into(), outcome: Outcome::Failed, created: 0, completed: 0 },
         ]
     );
+}
+
+#[test]
+fn builds_ref_edge_cases_trailing_slash_and_no_slash() {
+    // Trailing slash (empty id) must be skipped.
+    assert!(builds(r#"{"ref":"a/b/","status":"Completed"}"#).is_empty());
+    assert!(builds(r#"{"ref":"/","status":"Completed"}"#).is_empty());
+    assert!(builds(r#"{"ref":"///","status":"Running"}"#).is_empty());
+
+    // Ref without '/' stays unchanged; mixed with trailing-slash lines that get skipped.
+    let raw = concat!(
+        r#"{"ref":"a/b/","status":"Completed"}"#,
+        "\n",
+        r#"{"ref":"/","status":"Running"}"#,
+        "\n",
+        r#"{"ref":"plainref001","status":"Completed"}"#,
+        "\n",
+        r#"{"ref":"desktop-linux/desktop-linux/onlyid123","name":"web","status":"Running"}"#,
+        "\n",
+    );
+    let got = builds(raw);
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0].reference, "plainref001");
+    assert_eq!(got[0].name, "plainref001");
+    assert_eq!(got[1].reference, "onlyid123");
+    assert_eq!(got[1].name, "web");
 }
 
 #[test]
@@ -495,5 +515,19 @@ proptest! {
             && s.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'.' | b'-'));
         prop_assert_eq!(ok, expected);
+    }
+
+    #[test]
+    fn builds_extracts_last_ref_segment_after_slash(
+        a in "[a-zA-Z0-9._-]{1,12}",
+        b in "[a-zA-Z0-9._-]{1,12}",
+        id in "[a-zA-Z0-9._][a-zA-Z0-9._-]{0,24}",
+    ) {
+        let line = format!(r#"{{"ref":"{a}/{b}/{id}","status":"Completed"}}"#);
+        let got = builds(&line);
+        prop_assert_eq!(got.len(), 1);
+        prop_assert_eq!(&got[0].reference, &id);
+        prop_assert!(!got[0].reference.contains('/'));
+        prop_assert!(safe_arg(&got[0].reference));
     }
 }

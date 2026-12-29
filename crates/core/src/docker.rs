@@ -75,7 +75,7 @@ pub enum Outcome {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Build {
     pub reference: String,
-    /// The last part of `reference`, cut to 12 characters, when Docker gives no name.
+    /// `reference` cut to 12 characters when Docker gives no name.
     pub name: String,
     pub outcome: Outcome,
     /// Unix seconds; 0 when absent or unreadable.
@@ -204,10 +204,11 @@ pub fn builds(out: &str) -> Vec<Build> {
     out.lines()
         .filter_map(|line| {
             let v: Value = serde_json::from_str(line).ok()?;
-            let reference = v.get("ref").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+            // `history ls` words it `builder/node/id`, but `history logs` only finds the bare id.
+            let reference = v.get("ref").and_then(Value::as_str)?.rsplit('/').next().filter(|s| !s.is_empty())?;
             let text = |k| v.get(k).and_then(Value::as_str).unwrap_or_default();
             let raw_name = text("name");
-            let name = if raw_name.is_empty() { reference.rsplit('/').next().unwrap_or(reference).chars().take(12).collect() } else { raw_name.into() };
+            let name = if raw_name.is_empty() { reference.chars().take(12).collect() } else { raw_name.into() };
             let outcome = match text("status") {
                 "Running" => Outcome::Running,
                 "Completed" => Outcome::Done,
