@@ -62,8 +62,8 @@ strip = true
 # Same speed class as release but builds in seconds; used for day-to-day work.
 [profile.fast]
 inherits = "release"
-lto = false
-codegen-units = 16
+lto = "off" # `false` would still run thin-local LTO
+codegen-units = 256
 opt-level = 1
 strip = false
 incremental = true
