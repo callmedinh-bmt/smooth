@@ -536,7 +536,7 @@ fn tokens_card(ui: &mut Ui, r: Rect) {
     let span = st.spent_span.min(SPANS.len() - 1);
     q.cut_top(10.0);
     let tabs = q.cut_top(26.0);
-    for (i, (r, label)) in tabs.columns(3, 4.0).into_iter().zip([tr("Today"), tr("7 days"), tr("30 days")]).enumerate() {
+    for (i, (r, label)) in tabs.columns(4, 4.0).into_iter().zip([tr("Today"), tr("7 days"), tr("30 days"), tr("All time")]).enumerate() {
         let on = i == span;
         ui.p.fill(r, 8.0, if on { c.accent } else { c.track });
         ui.center(label, r, 12.0, if on { 600 } else { 400 }, if on { c.on_accent } else { c.dim });

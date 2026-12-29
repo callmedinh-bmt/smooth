@@ -175,6 +175,8 @@ pub struct App {
     alarm: usage::Alarm,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    /// When token usage was last scanned.
+    spent_at: Option<Instant>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -297,6 +299,7 @@ impl App {
             used_up: HashMap::new(),
             alarm: usage::Alarm::default(),
             agents_at: None,
+            spent_at: None,
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -697,8 +700,12 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                // Only the panel shows the tokens, and counting them means going through a lot of files.
-                if self.panel() == Some(&What::Widget(Island::Ai)) {
+                // Only the panel shows the tokens, and counting them means going through a lot of files;
+                // still scan once a day while the island is on the bar so logs deleted later are kept.
+                let open = self.panel() == Some(&What::Widget(Island::Ai));
+                let due = self.spent_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(24 * 3600));
+                if open || (due && self.st.cfg.bar.order.contains(&Island::Ai)) {
+                    self.spent_at = Some(Instant::now());
                     jobs::spent(&self.link, &self.st.cfg.ai);
                 }
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });

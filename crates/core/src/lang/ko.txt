@@ -581,4 +581,5 @@ Cache = 캐시
 Total = 합계
 7 days = 7일
 30 days = 30일
+All time = 전체
 Counting… = 집계 중…

@@ -582,4 +582,5 @@ Cache = Önbellek
 Total = Toplam
 7 days = 7 gün
 30 days = 30 gün
+All time = Tümü
 Counting… = Sayılıyor…

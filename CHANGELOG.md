@@ -10,7 +10,7 @@ those who use Smooth: what they will notice, in plain words.
 - AI limits are coloured by how much is used. One that is over 92 % used, or will run out before it starts over at this pace,
   turns red, and the island shakes and flashes every five seconds until you open it.
 - The AI limits panel counts the tokens Claude Code, Codex and Antigravity used on this PC: input, output, cache and total,
-  for today, the last 7 days or the last 30.
+  for today, the last 7 days, the last 30 or all time.
 
 ## 0.6.0
 

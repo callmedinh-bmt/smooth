@@ -429,8 +429,13 @@ pub fn spent(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("spent", move || {
         // Avoid overlapping scans while allowing the UI thread to return immediately.
-        static CACHE: Mutex<Option<crate::spend::Cache>> = Mutex::new(None);
-        let Ok(mut slot) = CACHE.try_lock() else { return };
+        static STATE: Mutex<Option<(crate::spend::Cache, smooth_core::tokens::Ledger)>> = Mutex::new(None);
+        let Ok(mut slot) = STATE.try_lock() else { return };
+        let path = data_dir().join("tokens.json");
+        let (cache, ledger) = slot.get_or_insert_with(|| {
+            let text = smooth_core::store::read(&path).unwrap_or_default();
+            (crate::spend::Cache::default(), smooth_core::tokens::ledger(&text))
+        });
         let profile = || std::env::var_os("USERPROFILE").map(PathBuf::from);
         let claude =
             cfg.claude.then(|| std::env::var_os("CLAUDE_CONFIG_DIR").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(profile()?.join(".claude"))).map(|p| p.join("projects"))).flatten();
@@ -445,8 +450,11 @@ pub fn spent(link: &Link, cfg: &smooth_core::config::Ai) {
             })
             .unwrap_or_default();
         let roots = crate::spend::Roots { claude, codex, antigravity };
-        let cache = slot.get_or_insert_with(crate::spend::Cache::default);
-        let spent = crate::spend::scan(cache, &roots, os::util::now(), |t| to_local(t).div_euclid(date::DAY));
+        let before = ledger.clone();
+        let spent = crate::spend::scan(cache, &roots, ledger, os::util::now(), |t| to_local(t).div_euclid(date::DAY));
+        if *ledger != before {
+            let _ = smooth_core::store::write_atomic(&path, smooth_core::tokens::ledger_text(ledger).as_bytes());
+        }
         link.send(Msg::Spent(spent));
     });
 }

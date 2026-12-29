@@ -1,5 +1,5 @@
 use smooth_core::date::{Date, DAY};
-use smooth_core::tokens::{antigravity, claude, codex, compact, step_time, sum, unhex, Tokens, Use, SPANS};
+use smooth_core::tokens::{antigravity, by_day, claude, codex, compact, keep, ledger, ledger_text, spans, step_time, sum, unhex, Days, Ledger, Tokens, Use, SPANS};
 
 fn ts(y: i32, m: u8, d: u8, h: i64, min: i64, s: i64) -> i64 {
     Date::new(y, m, d).days() * DAY + h * 3600 + min * 60 + s
@@ -333,24 +333,25 @@ fn unhex_valid_and_invalid_inputs() {
 
 #[test]
 fn sum_spans_dedup_timezone_and_saturation() {
-    assert_eq!(SPANS, [1, 7, 30]);
+    assert_eq!(SPANS, [1, 7, 30, i64::MAX]);
     let day_of = |t: i64| t.div_euclid(DAY);
     let today = 20_000i64;
 
-    assert_eq!(sum(std::iter::empty::<&Use>(), today, day_of), [Tokens::default(); 3]);
+    assert_eq!(sum(std::iter::empty::<&Use>(), today, day_of), [Tokens::default(); 4]);
 
     let mk = |key: &str, day_offset: i64, tokens: Tokens| Use { key: key.to_string(), at: (today - day_offset) * DAY + 3600, tokens };
 
     let uses = [
-        mk("future", -1, tok(999, 999, 999)), // future: ignored
-        mk("d0_a", 0, tok(10, 5, 2)),         // today: in all 3
+        mk("future", -1, tok(999, 999, 999)), // future: ignored in all spans including all-time
+        mk("d0_a", 0, tok(10, 5, 2)),         // today: in all 4
         mk("d0_dup", 0, tok(1, 1, 1)),        // smaller duplicate before larger
         mk("d0_dup", 0, tok(50, 20, 10)),     // larger duplicate wins
-        mk("d1", 1, tok(100, 10, 0)),         // yesterday: 7d and 30d
+        mk("d1", 1, tok(100, 10, 0)),         // yesterday: 7d, 30d, all
         mk("d6", 6, tok(200, 20, 5)),         // boundary of 7d (0 <= 6 < 7)
         mk("d7", 7, tok(300, 30, 10)),        // outside 7d, inside 30d
         mk("d29", 29, tok(400, 40, 20)),      // boundary of 30d (0 <= 29 < 30)
-        mk("d30", 30, tok(500, 50, 30)),      // outside 30d: ignored
+        mk("d30", 30, tok(500, 50, 30)),      // outside 30d, inside all-time
+        mk("d400", 400, tok(600, 60, 40)),    // ancient: inside all-time
         mk("d0_dup2", 0, tok(30, 10, 5)),     // larger before smaller
         mk("d0_dup2", 0, tok(2, 2, 2)),       // smaller duplicate after larger
     ];
@@ -359,6 +360,7 @@ fn sum_spans_dedup_timezone_and_saturation() {
     assert_eq!(res[0], tok(10 + 50 + 30, 5 + 20 + 10, 2 + 10 + 5));
     assert_eq!(res[1], tok(90 + 100 + 200, 35 + 10 + 20, 17 + 5));
     assert_eq!(res[2], tok(390 + 300 + 400, 65 + 30 + 40, 22 + 10 + 20));
+    assert_eq!(res[3], tok(1090 + 500 + 600, 135 + 50 + 60, 52 + 30 + 40));
 
     // Custom timezone (+7h): 2026-12-28 20:00 UTC is 2026-12-29 03:00 local (+7).
     let utc_late = ts(2026, 12, 28, 20, 0, 0);
@@ -366,11 +368,147 @@ fn sum_spans_dedup_timezone_and_saturation() {
     let tz_use = [Use { key: "tz".into(), at: utc_late, tokens: tok(7, 8, 9) }];
     let tz_res = sum(tz_use.iter(), local_today, |t| (t + 7 * 3600).div_euclid(DAY));
     assert_eq!(tz_res[0], tok(7, 8, 9));
+    assert_eq!(tz_res[3], tok(7, 8, 9));
 
     // Saturation on overflow.
     let big = [mk("b1", 0, tok(u64::MAX, u64::MAX, u64::MAX)), mk("b2", 0, tok(10, 20, 30))];
     let big_res = sum(big.iter(), today, day_of);
-    assert_eq!(big_res, [tok(u64::MAX, u64::MAX, u64::MAX); 3]);
+    assert_eq!(big_res, [tok(u64::MAX, u64::MAX, u64::MAX); 4]);
+}
+
+#[test]
+fn by_day_groups_dedups_timezone_and_saturation() {
+    let day_of = |t: i64| t.div_euclid(DAY);
+    let today = 20_000i64;
+
+    assert_eq!(by_day(std::iter::empty::<&Use>(), day_of), Days::new());
+
+    let mk = |key: &str, day: i64, tokens: Tokens| Use { key: key.to_string(), at: day * DAY + 3600, tokens };
+    let uses = [
+        mk("a", today, tok(10, 5, 2)),
+        mk("b", today, tok(20, 10, 3)),
+        // Duplicate key on same day: larger wins regardless of order.
+        mk("dup_same", today, tok(1, 1, 1)),
+        mk("dup_same", today, tok(50, 20, 10)),
+        mk("dup_same2", today, tok(40, 15, 5)),
+        mk("dup_same2", today, tok(2, 2, 2)),
+        // Duplicate key across different days: largest reading wins and lands on its own day.
+        mk("dup_cross", today - 1, tok(5, 5, 5)),
+        mk("dup_cross", today - 2, tok(100, 30, 20)),
+        // Old, negative, and future days are all preserved by `by_day`.
+        mk("old", today - 500, tok(7, 8, 9)),
+        mk("neg", -10, tok(3, 4, 5)),
+        mk("fut", today + 2, tok(11, 12, 13)),
+    ];
+
+    let days = by_day(uses.iter(), day_of);
+    assert_eq!(days.get(&today), Some(&tok(10 + 20 + 50 + 40, 5 + 10 + 20 + 15, 2 + 3 + 10 + 5)));
+    assert_eq!(days.get(&(today - 1)), None);
+    assert_eq!(days.get(&(today - 2)), Some(&tok(100, 30, 20)));
+    assert_eq!(days.get(&(today - 500)), Some(&tok(7, 8, 9)));
+    assert_eq!(days.get(&-10), Some(&tok(3, 4, 5)));
+    assert_eq!(days.get(&(today + 2)), Some(&tok(11, 12, 13)));
+
+    // Custom timezone (+7h): 2026-12-28 20:00 UTC belongs to 2026-12-29 local.
+    let utc_late = ts(2026, 12, 28, 20, 0, 0);
+    let local_day = Date::new(2026, 12, 29).days();
+    let tz_use = [Use { key: "tz".into(), at: utc_late, tokens: tok(7, 8, 9) }];
+    let tz_days = by_day(tz_use.iter(), |t| (t + 7 * 3600).div_euclid(DAY));
+    assert_eq!(tz_days.get(&local_day), Some(&tok(7, 8, 9)));
+    assert_eq!(tz_days.len(), 1);
+
+    // Saturation on overflow within a day.
+    let sat = [mk("s1", today, tok(u64::MAX, u64::MAX, u64::MAX)), mk("s2", today, tok(5, 6, 7))];
+    let sat_days = by_day(sat.iter(), day_of);
+    assert_eq!(sat_days.get(&today), Some(&tok(u64::MAX, u64::MAX, u64::MAX)));
+}
+
+#[test]
+fn keep_merges_and_never_decreases() {
+    let mut stored = Days::new();
+    let mut fresh = Days::new();
+    fresh.insert(100, tok(10, 20, 30));
+    fresh.insert(101, tok(5, 5, 5));
+
+    // Empty stored takes everything from fresh.
+    keep(&mut stored, &fresh);
+    assert_eq!(stored, fresh);
+
+    // Empty fresh leaves stored untouched (files deleted).
+    keep(&mut stored, &Days::new());
+    assert_eq!(stored, fresh);
+
+    // Day 100 smaller in fresh -> kept; day 101 larger in fresh -> updated; day 102 new -> added.
+    let mut next = Days::new();
+    next.insert(100, tok(1, 2, 3));
+    next.insert(101, tok(50, 60, 70));
+    next.insert(102, tok(9, 8, 7));
+    keep(&mut stored, &next);
+
+    assert_eq!(stored.get(&100), Some(&tok(10, 20, 30)));
+    assert_eq!(stored.get(&101), Some(&tok(50, 60, 70)));
+    assert_eq!(stored.get(&102), Some(&tok(9, 8, 7)));
+
+    // Zero in fresh must not wipe a stored day.
+    let mut zero = Days::new();
+    zero.insert(100, Tokens::default());
+    keep(&mut stored, &zero);
+    assert_eq!(stored.get(&100), Some(&tok(10, 20, 30)));
+}
+
+#[test]
+fn spans_boundaries_future_ancient_and_saturation() {
+    let today = 20_000i64;
+    assert_eq!(spans(&Days::new(), today), [Tokens::default(); 4]);
+
+    let mut days = Days::new();
+    days.insert(today + 1, tok(999, 999, 999)); // future: ignored
+    days.insert(today, tok(10, 1, 2)); // age 0: 1d, 7d, 30d, all
+    days.insert(today - 1, tok(20, 2, 3)); // age 1: 7d, 30d, all
+    days.insert(today - 6, tok(30, 3, 4)); // age 6: 7d, 30d, all
+    days.insert(today - 7, tok(40, 4, 5)); // age 7: 30d, all
+    days.insert(today - 29, tok(50, 5, 6)); // age 29: 30d, all
+    days.insert(today - 30, tok(60, 6, 7)); // age 30: all only
+    days.insert(today - 10_000, tok(70, 7, 8)); // ancient: all only
+    days.insert(-500, tok(80, 8, 9)); // negative day: all only
+
+    let res = spans(&days, today);
+    assert_eq!(res[0], tok(10, 1, 2));
+    assert_eq!(res[1], tok(60, 6, 9));
+    assert_eq!(res[2], tok(150, 15, 20));
+    assert_eq!(res[3], tok(360, 36, 44));
+
+    // Saturation on overflow across days.
+    let mut big = Days::new();
+    big.insert(today, tok(u64::MAX, u64::MAX, u64::MAX));
+    big.insert(today - 100, tok(1, 2, 3));
+    assert_eq!(spans(&big, today), [tok(u64::MAX, u64::MAX, u64::MAX); 4]);
+}
+
+#[test]
+fn ledger_text_and_ledger_roundtrip_and_invalid() {
+    // Empty ledger round-trips.
+    let empty: Ledger = Default::default();
+    assert_eq!(ledger(&ledger_text(&empty)), empty);
+    assert_eq!(ledger(""), empty);
+    assert_eq!(ledger("   \n\r\n\t  "), empty);
+
+    // Populated ledger across all 3 tools, negative/zero/large days, 0 and u64::MAX counts.
+    let mut full: Ledger = Default::default();
+    full[0].insert(-10, tok(1, 2, 3));
+    full[0].insert(0, tok(0, 5, 0));
+    full[0].insert(20_500, tok(u64::MAX, 0, u64::MAX));
+    full[1].insert(19_999, tok(100, 200, 300));
+    full[2].insert(20_000, tok(42, 0, 1));
+    full[2].insert(100_000, tok(1, 1, 1));
+
+    let text = ledger_text(&full);
+    assert_eq!(ledger(&text), full);
+
+    // Garbage inputs do not panic and yield empty ledger.
+    for garbage in ["not a ledger", "{{{}}}", "9999999999999999999999999999999", "claude\tbad\t1\t2\t3\n", "3 20000 1 2 3\n", "-1 20000 1 2 3\n", "Tiếng Việt 🔥\0\r\n"] {
+        assert_eq!(ledger(garbage), empty, "expected empty for garbage: {garbage:?}");
+    }
 }
 
 #[test]
@@ -433,9 +571,10 @@ fn property_sum_invariants() {
         }
 
         let r = sum(uses.iter(), today, day_of);
+        assert_eq!(spans(&by_day(uses.iter(), day_of), today), r, "sum == spans(by_day) case {case}");
 
-        // Monotonicity: today <= 7d <= 30d component-wise and by total.
-        for pair in [(r[0], r[1]), (r[1], r[2])] {
+        // Monotonicity: today <= 7d <= 30d <= all-time component-wise and by total.
+        for pair in [(r[0], r[1]), (r[1], r[2]), (r[2], r[3])] {
             assert!(pair.0.input <= pair.1.input, "case {case}: {r:?}");
             assert!(pair.0.output <= pair.1.output, "case {case}: {r:?}");
             assert!(pair.0.cached <= pair.1.cached, "case {case}: {r:?}");
@@ -561,4 +700,89 @@ fn iso8601_timezone_offsets_parsed_to_utc() {
         r#"{"timestamp":"2026-12-26T17:50:51.500-05:30","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":10},"last_token_usage":{"input_tokens":5}}}}"#;
     let u_minus = codex(minus).expect("negative offset with millis");
     assert_eq!(u_minus.at, ts(2026, 12, 26, 23, 20, 51));
+}
+
+#[test]
+fn property_keep_idempotent_and_never_decreases() {
+    let mut rng = Rng::new(0x5eed_0004_a117_11e0);
+
+    let gen_days = |rng: &mut Rng| -> Days {
+        let count = rng.range(12);
+        let mut d = Days::new();
+        for _ in 0..count {
+            let day = 19_990 + (rng.range(25) as i64);
+            let t = tok(rng.next_u32() as u64 % 5_000, rng.next_u32() as u64 % 5_000, rng.next_u32() as u64 % 5_000);
+            d.insert(day, t);
+        }
+        d
+    };
+
+    for case in 0..150 {
+        let mut stored = gen_days(&mut rng);
+        let fresh = gen_days(&mut rng);
+        let before = stored.clone();
+
+        keep(&mut stored, &fresh);
+
+        // Never decreases: every day from `before` and `fresh` is present with total >= prior value.
+        for (&day, &prev) in &before {
+            let cur = stored.get(&day).unwrap_or_else(|| panic!("case {case}: lost stored day {day}"));
+            assert!(cur.total() >= prev.total(), "case {case}: day {day} decreased from {prev:?} to {cur:?}");
+        }
+        for (&day, &inc) in &fresh {
+            let cur = stored.get(&day).unwrap_or_else(|| panic!("case {case}: missing fresh day {day}"));
+            assert!(cur.total() >= inc.total(), "case {case}: day {day} below fresh {inc:?}, got {cur:?}");
+        }
+        // No phantom days introduced.
+        for &day in stored.keys() {
+            assert!(before.contains_key(&day) || fresh.contains_key(&day), "case {case}: unexpected day {day}");
+        }
+
+        // Idempotent: applying `keep` again with the same `fresh` (or itself) changes nothing.
+        let after_first = stored.clone();
+        keep(&mut stored, &fresh);
+        assert_eq!(stored, after_first, "case {case}: keep not idempotent on fresh");
+        keep(&mut stored, &after_first);
+        assert_eq!(stored, after_first, "case {case}: keep not idempotent on self");
+    }
+}
+
+#[test]
+fn property_ledger_roundtrip_and_never_panics_on_garbage() {
+    let mut rng = Rng::new(0x5eed_0005_b00c_f00d);
+
+    for case in 0..150 {
+        let mut x: Ledger = Default::default();
+        for tool in &mut x {
+            let count = rng.range(10);
+            for _ in 0..count {
+                let day = (rng.range(40_000) as i64) - 5_000;
+                let pick = |r: &mut Rng| match r.range(10) {
+                    0 => 0,
+                    1 => u64::MAX,
+                    _ => r.next_u64() % 1_000_000_000,
+                };
+                let t = tok(pick(&mut rng), pick(&mut rng), pick(&mut rng));
+                tool.insert(day, t);
+            }
+        }
+
+        let text = ledger_text(&x);
+        assert_eq!(ledger(&text), x, "case {case}: ledger(ledger_text(x)) != x");
+
+        // Truncated prefixes of valid ledger text must never panic.
+        if !text.is_empty() {
+            let cut = rng.range(text.len());
+            let prefix = &text[..text.floor_char_boundary(cut)];
+            let _ = ledger(prefix);
+        }
+    }
+
+    // Random garbage strings must never panic.
+    let alphabet: &[char] = &['0', '1', '9', '-', '+', ' ', '\t', '\n', '\r', ':', ',', ';', '=', '[', ']', '{', '}', '"', 'a', 'z', 'c', 'x', '\0', 'é', '🔥'];
+    for _ in 0..300 {
+        let len = rng.range(200);
+        let s: String = (0..len).map(|_| alphabet[rng.range(alphabet.len())]).collect();
+        let _ = ledger(&s);
+    }
 }

@@ -580,4 +580,5 @@ Cache = Mezipaměť
 Total = Celkem
 7 days = 7 dní
 30 days = 30 dní
+All time = Vše
 Counting… = Počítání…

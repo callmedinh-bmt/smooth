@@ -580,4 +580,5 @@ Cache = Cache
 Total = Gesamt
 7 days = 7 Tage
 30 days = 30 Tage
+All time = Gesamt
 Counting… = Zählen…

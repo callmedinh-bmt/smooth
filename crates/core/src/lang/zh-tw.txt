@@ -582,4 +582,5 @@ Cache = 快取
 Total = 總計
 7 days = 7 天
 30 days = 30 天
+All time = 全部
 Counting… = 統計中…

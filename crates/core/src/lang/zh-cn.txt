@@ -582,4 +582,5 @@ Cache = 缓存
 Total = 总计
 7 days = 7 天
 30 days = 30 天
+All time = 全部
 Counting… = 统计中…

@@ -582,4 +582,5 @@ Cache = キャッシュ
 Total = 合計
 7 days = 7日間
 30 days = 30日間
+All time = 全期間
 Counting… = 集計中…

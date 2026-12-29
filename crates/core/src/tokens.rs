@@ -4,7 +4,90 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 /// The stretches of time that are shown, in local days, today included.
-pub const SPANS: [i64; 3] = [1, 7, 30];
+pub const SPANS: [i64; 4] = [1, 7, 30, i64::MAX];
+
+/// Tokens by local day number.
+pub type Days = std::collections::BTreeMap<i64, Tokens>;
+/// The days of each tool, in the order of `Spent`. Kept on disk, because the tools delete old transcripts.
+pub type Ledger = [Days; 3];
+
+/// Readings added up by day. Of readings with the same key only the largest counts.
+pub fn by_day<'a>(uses: impl IntoIterator<Item = &'a Use>, day_of: impl Fn(i64) -> i64) -> Days {
+    let mut best: HashMap<&str, (i64, Tokens)> = HashMap::new();
+    for u in uses {
+        best.entry(u.key.as_str())
+            .and_modify(|e| {
+                if u.tokens.total() > e.1.total() {
+                    *e = (u.at, u.tokens);
+                }
+            })
+            .or_insert((u.at, u.tokens));
+    }
+    let mut days = Days::new();
+    for (at, tokens) in best.into_values() {
+        days.entry(day_of(at)).or_default().add(tokens);
+    }
+    days
+}
+
+/// Takes over what was counted now, day by day, unless the day already has more: its files may be gone since.
+pub fn keep(stored: &mut Days, fresh: &Days) {
+    for (&day, &tokens) in fresh {
+        stored
+            .entry(day)
+            .and_modify(|cur| {
+                if tokens.total() > cur.total() {
+                    *cur = tokens;
+                }
+            })
+            .or_insert(tokens);
+    }
+}
+
+/// Adds up each of `SPANS`, days after `today` left out.
+pub fn spans(days: &Days, today: i64) -> [Tokens; 4] {
+    let mut out = [Tokens::default(); 4];
+    for (&day, &tokens) in days {
+        let Some(age) = today.checked_sub(day) else { continue };
+        if age < 0 {
+            continue;
+        }
+        for (i, &span) in SPANS.iter().enumerate() {
+            if age < span {
+                out[i].add(tokens);
+            }
+        }
+    }
+    out
+}
+
+/// The ledger as a file.
+pub fn ledger_text(ledger: &Ledger) -> String {
+    let rows = ledger.each_ref().map(|d| d.iter().map(|(&day, t)| (day, t.input, t.output, t.cached)).collect::<Vec<_>>());
+    serde_json::to_string(&rows).unwrap_or_default()
+}
+
+/// The ledger read back; what cannot be understood is left out.
+pub fn ledger(text: &str) -> Ledger {
+    let mut out = Ledger::default();
+    let Ok(Value::Array(tools)) = serde_json::from_str::<Value>(text) else { return out };
+    if tools.len() != out.len() {
+        return out;
+    }
+    for (dst, tool) in out.iter_mut().zip(tools) {
+        let Value::Array(rows) = tool else { continue };
+        for row in rows {
+            if let Value::Array(r) = row {
+                if let [day, input, output, cached] = r.as_slice() {
+                    if let (Some(day), Some(input), Some(output), Some(cached)) = (day.as_i64(), input.as_u64(), output.as_u64(), cached.as_u64()) {
+                        dst.insert(day, Tokens { input, output, cached });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
 
 /// `input` is what was newly read (written to the cache included), `cached` what came from the cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,7 +121,7 @@ pub struct Use {
 
 /// What each tool used in each of `SPANS`: Claude, Codex, Antigravity. `None` when the tool is not
 /// counted, because it is not on this PC or was turned off.
-pub type Spent = [Option<[Tokens; 3]>; 3];
+pub type Spent = [Option<[Tokens; 4]>; 3];
 
 /// ISO 8601 timestamp (`2026-12-26T17:50:51.000Z` or `+02:00`) to Unix seconds.
 fn parse_time(s: &str) -> Option<i64> {
@@ -259,30 +342,8 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// Adds up each of `SPANS`. `today` is the number of the local day, `day_of` gives it for a moment.
 /// Of readings with the same key only the largest counts.
-pub fn sum<'a>(uses: impl IntoIterator<Item = &'a Use>, today: i64, day_of: impl Fn(i64) -> i64) -> [Tokens; 3] {
-    let mut best: HashMap<&str, (i64, Tokens)> = HashMap::new();
-    for u in uses {
-        best.entry(u.key.as_str())
-            .and_modify(|e| {
-                if u.tokens.total() > e.1.total() {
-                    *e = (u.at, u.tokens);
-                }
-            })
-            .or_insert((u.at, u.tokens));
-    }
-    let mut out = [Tokens::default(); 3];
-    for (at, tokens) in best.into_values() {
-        let age = today - day_of(at);
-        if age < 0 {
-            continue;
-        }
-        for (i, &span) in SPANS.iter().enumerate() {
-            if age < span {
-                out[i].add(tokens);
-            }
-        }
-    }
-    out
+pub fn sum<'a>(uses: impl IntoIterator<Item = &'a Use>, today: i64, day_of: impl Fn(i64) -> i64) -> [Tokens; 4] {
+    spans(&by_day(uses, day_of), today)
 }
 
 /// A count in little room: `999`, `1.2k`, `35k`, `1.2M`, `3.4B`.

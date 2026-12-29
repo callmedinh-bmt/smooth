@@ -580,4 +580,5 @@ Cache = Gyorsítótár
 Total = Összesen
 7 days = 7 nap
 30 days = 30 nap
+All time = Összes
 Counting… = Számolás…

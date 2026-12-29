@@ -14,7 +14,7 @@ tr.sum td{color:var(--text);font-weight:600;border-top:1px solid #ffffff1a;paddi
 <p>Người dùng: người chạy nhiều công cụ AI, muốn biết mỗi công cụ đã ngốn bao nhiêu token. Mở island AI, cuộn xuống dưới các thẻ tài khoản.</p>
 <div class="row">
 <div class="panel"><div class="head">Hạn mức AI</div><div class="card">Claude · thẻ tài khoản hiện có</div>
-<div class="card"><div class="head">Tokens</div><div class="tabs"><span class="on">Hôm nay</span><span>7 ngày</span><span>30 ngày</span></div>
+<div class="card"><div class="head">Tokens</div><div class="tabs"><span class="on">Hôm nay</span><span>7 ngày</span><span>30 ngày</span><span>Tất cả</span></div>
 <table><tr><th></th><th>Input</th><th>Output</th><th>Cache</th><th>Tổng</th></tr>
 <tr><td>Claude</td><td>1.2M</td><td>86k</td><td>14M</td><td>15M</td></tr>
 <tr><td>Codex</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
@@ -29,7 +29,7 @@ tr.sum td{color:var(--text);font-weight:600;border-top:1px solid #ffffff1a;paddi
 <li><b>Không có tài khoản limit nhưng có token:</b> vẫn hiện thẻ token.</li></ul>
 <h2>Quy tắc</h2><ul>
 <li>Input gồm cả phần ghi vào cache. Cache là phần đọc từ cache. Tổng = 3 cột cộng lại.</li>
-<li>Hôm nay / 7 ngày / 30 ngày tính theo ngày địa phương, gồm cả hôm nay.</li>
+<li>Hôm nay / 7 ngày / 30 ngày tính theo ngày địa phương, gồm cả hôm nay. Tất cả: mọi ngày đã đếm được, lưu trong tokens.json nên log bị xoá vẫn còn số.</li>
 <li>Màu, font, card lấy từ theme đang dùng của Smooth; component mới duy nhất là 3 nút chọn mốc và bảng số canh phải.</li>
 <li>Dữ liệu cần: <code>Spent</code> (mỗi công cụ, mỗi mốc: input, output, cached).</li></ul>
 </main></html>

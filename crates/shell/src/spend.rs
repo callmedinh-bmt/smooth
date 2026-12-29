@@ -1,14 +1,12 @@
 //! Reads the token counts the AI tools keep on this PC. Only what is new since the last look is read.
-use smooth_core::date::DAY;
-use smooth_core::tokens::{self, Spent, Tokens, Use};
+use ruzstd::decoding::StreamingDecoder;
+use smooth_core::tokens::{self, Days, Ledger, Spent, Tokens, Use};
 use smooth_platform::sqlite::Db;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
-
-const LOOKBACK_SECS: i64 = 31 * DAY;
 
 /// Where each tool keeps its history; `None` or empty when it is not to be counted.
 #[derive(Clone, Debug, Default)]
@@ -114,33 +112,108 @@ fn read_jsonl_new(entry: &mut JsonlEntry, path: &Path, len: u64, mtime: i64, par
     entry.mtime = mtime;
 }
 
+fn is_zst(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("zst"))
+}
+
+fn collect_codex_files(root: &Path, out: &mut Vec<PathBuf>) {
+    let mut zst = Vec::new();
+    let mut plain = Vec::new();
+    fn walk(dir: &Path, zst: &mut Vec<PathBuf>, plain: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Ok(ft) = entry.file_type() {
+                if ft.is_dir() {
+                    walk(&path, zst, plain);
+                } else if ft.is_file() {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    let lower = name.to_ascii_lowercase();
+                    if lower.ends_with(".jsonl.zst") {
+                        zst.push(path);
+                    } else if lower.ends_with(".jsonl") {
+                        plain.push(path);
+                    }
+                }
+            }
+        }
+    }
+    walk(root, &mut zst, &mut plain);
+    // If both `x.jsonl` and `x.jsonl.zst` exist for the same session, prefer the immutable archive.
+    let zst_stems: HashSet<PathBuf> = zst.iter().map(|p| p.with_extension("")).collect();
+    out.extend(zst);
+    for p in plain {
+        if !zst_stems.contains(&p) {
+            out.push(p);
+        }
+    }
+}
+
+fn read_zst_uses(path: &Path, parse: impl Fn(&str) -> Option<Use>, prefix_key: bool) -> Vec<Use> {
+    let Ok(file) = File::open(path) else { return Vec::new() };
+    let Ok(decoder) = StreamingDecoder::new(file) else { return Vec::new() };
+    let path_key = prefix_key.then(|| path.with_extension("").to_string_lossy().into_owned());
+    let mut reader = BufReader::new(decoder);
+    let mut buf = Vec::new();
+    let mut uses = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf);
+                if let Some(mut u) = parse(&line) {
+                    if let Some(ref pk) = path_key {
+                        u.key = format!("{pk}\0{}", u.key);
+                    }
+                    uses.push(u);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    uses
+}
+
 fn scan_jsonl(
     cache: &mut HashMap<PathBuf, JsonlEntry>,
     root: Option<&Path>,
-    cutoff: i64,
+    stored: &mut Days,
     today: i64,
     day_of: &impl Fn(i64) -> i64,
     parse: impl Fn(&str) -> Option<Use>,
-    prefix_key: bool,
-) -> Option<[Tokens; 3]> {
+    codex: bool,
+) -> Option<[Tokens; 4]> {
     let root = root.filter(|p| p.is_dir())?;
     let mut files = Vec::new();
-    collect_files(root, "jsonl", &mut files);
+    if codex {
+        collect_codex_files(root, &mut files);
+    } else {
+        collect_files(root, "jsonl", &mut files);
+    }
     let mut seen = HashSet::with_capacity(files.len());
     for path in files {
         let Some((len, mtime)) = file_stamp(&path) else { continue };
-        if mtime < cutoff {
+        seen.insert(path.clone());
+        if codex && is_zst(&path) {
+            // Compressed archives do not grow; read once per stamp.
+            let entry = cache.entry(path.clone()).or_insert_with(|| JsonlEntry { len: 0, mtime: 0, offset: 0, uses: Vec::new() });
+            if entry.len != len || entry.mtime != mtime {
+                entry.uses = read_zst_uses(&path, &parse, codex);
+                entry.len = len;
+                entry.mtime = mtime;
+            }
             continue;
         }
-        seen.insert(path.clone());
         let entry = cache.entry(path.clone()).or_insert_with(|| JsonlEntry { len: 0, mtime: 0, offset: 0, uses: Vec::new() });
         if entry.len != len || entry.mtime != mtime {
-            read_jsonl_new(entry, &path, len, mtime, &parse, prefix_key);
+            read_jsonl_new(entry, &path, len, mtime, &parse, codex);
         }
     }
     cache.retain(|p, _| seen.contains(p));
-    let uses = cache.values().flat_map(|e| e.uses.iter());
-    Some(tokens::sum(uses, today, day_of))
+    let fresh = tokens::by_day(cache.values().flat_map(|e| e.uses.iter()), day_of);
+    tokens::keep(stored, &fresh);
+    Some(tokens::spans(stored, today))
 }
 
 fn read_antigravity_db(path: &Path, fallback_mtime: i64) -> Vec<Use> {
@@ -173,7 +246,7 @@ fn read_antigravity_db(path: &Path, fallback_mtime: i64) -> Vec<Use> {
     uses
 }
 
-fn scan_antigravity(cache: &mut HashMap<PathBuf, DbEntry>, roots: &[PathBuf], cutoff: i64, today: i64, day_of: &impl Fn(i64) -> i64) -> Option<[Tokens; 3]> {
+fn scan_antigravity(cache: &mut HashMap<PathBuf, DbEntry>, roots: &[PathBuf], stored: &mut Days, today: i64, day_of: &impl Fn(i64) -> i64) -> Option<[Tokens; 4]> {
     let existing: Vec<&Path> = roots.iter().map(PathBuf::as_path).filter(|p| p.is_dir()).collect();
     if existing.is_empty() {
         cache.clear();
@@ -188,9 +261,6 @@ fn scan_antigravity(cache: &mut HashMap<PathBuf, DbEntry>, roots: &[PathBuf], cu
         let Some((db_len, db_mtime)) = file_stamp(&path) else { continue };
         let wal = file_stamp(&wal_path(&path));
         let effective_mtime = wal.map_or(db_mtime, |(_, wm)| db_mtime.max(wm));
-        if effective_mtime < cutoff {
-            continue;
-        }
         let stamp: DbStamp = (db_len, db_mtime, wal);
         seen.insert(path.clone());
         match cache.get_mut(&path) {
@@ -206,18 +276,18 @@ fn scan_antigravity(cache: &mut HashMap<PathBuf, DbEntry>, roots: &[PathBuf], cu
         }
     }
     cache.retain(|p, _| seen.contains(p));
-    let uses = cache.values().flat_map(|e| e.uses.iter());
-    Some(tokens::sum(uses, today, day_of))
+    let fresh = tokens::by_day(cache.values().flat_map(|e| e.uses.iter()), day_of);
+    tokens::keep(stored, &fresh);
+    Some(tokens::spans(stored, today))
 }
 
-/// Looks at everything written in the last 31 days. `day_of` gives the local day of a moment.
+/// Counts tokens across all files, keeping past days in `ledger` so deleted logs are never lost.
 /// A tool whose folder does not exist is `None`.
-pub fn scan(cache: &mut Cache, roots: &Roots, now: i64, day_of: impl Fn(i64) -> i64) -> Spent {
-    let cutoff = now - LOOKBACK_SECS;
+pub fn scan(cache: &mut Cache, roots: &Roots, ledger: &mut Ledger, now: i64, day_of: impl Fn(i64) -> i64) -> Spent {
     let today = day_of(now);
-    let claude = scan_jsonl(&mut cache.claude, roots.claude.as_deref(), cutoff, today, &day_of, |line| line.contains("\"usage\"").then(|| tokens::claude(line)).flatten(), false);
-    let codex = scan_jsonl(&mut cache.codex, roots.codex.as_deref(), cutoff, today, &day_of, |line| line.contains("token_count").then(|| tokens::codex(line)).flatten(), true);
-    let antigravity = scan_antigravity(&mut cache.antigravity, &roots.antigravity, cutoff, today, &day_of);
+    let claude = scan_jsonl(&mut cache.claude, roots.claude.as_deref(), &mut ledger[0], today, &day_of, |line| line.contains("\"usage\"").then(|| tokens::claude(line)).flatten(), false);
+    let codex = scan_jsonl(&mut cache.codex, roots.codex.as_deref(), &mut ledger[1], today, &day_of, |line| line.contains("token_count").then(|| tokens::codex(line)).flatten(), true);
+    let antigravity = scan_antigravity(&mut cache.antigravity, &roots.antigravity, &mut ledger[2], today, &day_of);
     [claude, codex, antigravity]
 }
 
