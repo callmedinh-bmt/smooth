@@ -122,15 +122,7 @@ pub fn containers(out: &str) -> Vec<Container> {
             if id.is_empty() {
                 return None;
             }
-            let [name, state, status, project, service, image, ports] = [
-                cols.next()?,
-                cols.next()?,
-                cols.next()?,
-                cols.next()?,
-                cols.next()?,
-                cols.next()?,
-                cols.next()?,
-            ];
+            let [name, state, status, project, service, image, ports] = [cols.next()?, cols.next()?, cols.next()?, cols.next()?, cols.next()?, cols.next()?, cols.next()?];
             let state = match state {
                 "running" => State::Running,
                 "paused" => State::Paused,
@@ -149,17 +141,7 @@ pub fn containers(out: &str) -> Vec<Container> {
             } else {
                 Health::Unknown
             };
-            Some(Container {
-                id: id.into(),
-                name: name.into(),
-                project: project.into(),
-                service: service.into(),
-                image: image.into(),
-                ports: ports.into(),
-                status: status.into(),
-                state,
-                health,
-            })
+            Some(Container { id: id.into(), name: name.into(), project: project.into(), service: service.into(), image: image.into(), ports: ports.into(), status: status.into(), state, health })
         })
         .collect()
 }
@@ -171,12 +153,7 @@ pub fn usage(out: &str) -> Vec<Usage> {
             let v: Value = serde_json::from_str(line).ok()?;
             let id = v.get("ID").and_then(Value::as_str).filter(|s| !s.is_empty())?;
             let text = |k| v.get(k).and_then(Value::as_str).unwrap_or_default();
-            let cpu = text("CPUPerc")
-                .trim()
-                .strip_suffix('%')
-                .and_then(|s| s.parse::<f32>().ok())
-                .filter(|n| n.is_finite() && *n >= 0.0)
-                .unwrap_or(0.0);
+            let cpu = text("CPUPerc").trim().strip_suffix('%').and_then(|s| s.parse::<f32>().ok()).filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(0.0);
             let (used, limit) = text("MemUsage").split_once('/').unwrap_or_default();
             Some(Usage {
                 id: id.into(),
@@ -194,17 +171,8 @@ pub fn usage(out: &str) -> Vec<Usage> {
 /// `0B`, `479kB`, `6.754MiB`, `1GiB`: k/M/G/T are powers of 1000, Ki/Mi/Gi/Ti of 1024.
 pub fn bytes(s: &str) -> Option<u64> {
     let s = s.trim();
-    const UNITS: &[(&str, f64)] = &[
-        ("TiB", 1024.0 * 1024.0 * 1024.0 * 1024.0),
-        ("GiB", 1024.0 * 1024.0 * 1024.0),
-        ("MiB", 1024.0 * 1024.0),
-        ("KiB", 1024.0),
-        ("TB", 1e12),
-        ("GB", 1e9),
-        ("MB", 1e6),
-        ("kB", 1e3),
-        ("B", 1.0),
-    ];
+    const UNITS: &[(&str, f64)] =
+        &[("TiB", 1024.0 * 1024.0 * 1024.0 * 1024.0), ("GiB", 1024.0 * 1024.0 * 1024.0), ("MiB", 1024.0 * 1024.0), ("KiB", 1024.0), ("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("kB", 1e3), ("B", 1.0)];
     let (num, mult) = UNITS.iter().find_map(|&(u, m)| Some((s.strip_suffix(u)?, m)))?;
     if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return None;
@@ -221,11 +189,7 @@ fn moment(s: &str) -> i64 {
         let (Some(h), Some(m)) = (part(11..13), part(14..16)) else { return 0 };
         t += h * 3600 + m * 60 + part(17..19).unwrap_or(0);
     }
-    let zone = s
-        .len()
-        .checked_sub(6)
-        .and_then(|i| s.get(i..))
-        .filter(|z| s.len() > 19 && z.starts_with(['+', '-']) && z.as_bytes().get(3) == Some(&b':'));
+    let zone = s.len().checked_sub(6).and_then(|i| s.get(i..)).filter(|z| s.len() > 19 && z.starts_with(['+', '-']) && z.as_bytes().get(3) == Some(&b':'));
     if let Some(z) = zone {
         if let (Some(h), Some(m)) = (z.get(1..3).and_then(|x| x.parse::<i64>().ok()), z.get(4..6).and_then(|x| x.parse::<i64>().ok())) {
             let away = h * 3600 + m * 60;
@@ -243,23 +207,13 @@ pub fn builds(out: &str) -> Vec<Build> {
             let reference = v.get("ref").and_then(Value::as_str).filter(|s| !s.is_empty())?;
             let text = |k| v.get(k).and_then(Value::as_str).unwrap_or_default();
             let raw_name = text("name");
-            let name = if raw_name.is_empty() {
-                reference.rsplit('/').next().unwrap_or(reference).chars().take(12).collect()
-            } else {
-                raw_name.into()
-            };
+            let name = if raw_name.is_empty() { reference.rsplit('/').next().unwrap_or(reference).chars().take(12).collect() } else { raw_name.into() };
             let outcome = match text("status") {
                 "Running" => Outcome::Running,
                 "Completed" => Outcome::Done,
                 _ => Outcome::Failed,
             };
-            Some(Build {
-                reference: reference.into(),
-                name,
-                outcome,
-                created: moment(text("created_at")),
-                completed: moment(text("completed_at")),
-            })
+            Some(Build { reference: reference.into(), name, outcome, created: moment(text("created_at")), completed: moment(text("completed_at")) })
         })
         .collect()
 }
@@ -277,12 +231,7 @@ pub fn step(line: &str) -> Option<Step> {
         None => ("", head),
     };
     let (done, total) = frac.split_once('/')?;
-    Some(Step {
-        stage: stage.into(),
-        done: done.parse().ok()?,
-        total: total.parse().ok()?,
-        text: text.trim().into(),
-    })
+    Some(Step { stage: stage.into(), done: done.parse().ok()?, total: total.parse().ok()?, text: text.trim().into() })
 }
 
 /// `None` when none of images, volumes and build cache is there.
@@ -336,8 +285,5 @@ pub fn groups(list: Vec<Container>) -> Vec<Group> {
 /// Whether an ID or build reference may go on a command line: not empty, no leading `-`,
 /// only ASCII letters, digits and `/ _ . -`.
 pub fn safe_arg(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'.' | b'-'))
+    !s.is_empty() && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'.' | b'-'))
 }

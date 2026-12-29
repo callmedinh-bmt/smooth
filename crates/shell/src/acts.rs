@@ -455,12 +455,7 @@ impl App {
             return;
         }
         if matches!(action, ContainerAction::Stop | ContainerAction::Restart) {
-            let confirmed = self
-                .st
-                .docker
-                .confirm
-                .as_ref()
-                .is_some_and(|(cid, act, at)| *cid == id && *act == action && at.elapsed() < Duration::from_secs(3));
+            let confirmed = self.st.docker.confirm.as_ref().is_some_and(|(cid, act, at)| *cid == id && *act == action && at.elapsed() < Duration::from_secs(3));
             if !confirmed {
                 self.st.docker.confirm = Some((id, action, Instant::now()));
                 self.dirty |= topic::DOCKER;

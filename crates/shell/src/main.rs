@@ -3,6 +3,8 @@ mod acts;
 mod app;
 mod clips;
 mod docker;
+#[cfg(test)]
+mod docker_tests;
 mod drop;
 mod guard;
 mod icons;

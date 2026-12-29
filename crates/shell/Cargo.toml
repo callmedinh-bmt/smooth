@@ -18,7 +18,7 @@ smooth-compose.workspace = true
 smooth-platform.workspace = true
 serde_json.workspace = true
 ruzstd = "0.9"
-windows.workspace = true
+windows = { workspace = true, features = ["Win32_System_JobObjects"] }
 windows-core.workspace = true
 windows-numerics.workspace = true
 

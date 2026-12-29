@@ -105,6 +105,9 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::Docker => {
+            if st.docker.up != Some(true) {
+                return tr("Docker is off.").to_string();
+            }
             let running = st.docker.containers.iter().filter(|c| c.running()).count();
             let sick = st.docker.containers.iter().filter(|c| c.sick()).count();
             let builds: Vec<_> = st.docker.builds.iter().filter(|e| e.build.outcome == smooth_core::docker::Outcome::Running).collect();
@@ -484,7 +487,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Docker => {
             if st.docker.up != Some(true) {
-                f.x = 0.0;
+                if f.ui.is_some() {
+                    f.icon('\u{E7B8}', 13.5, c.dim);
+                } else {
+                    f.x = 0.0;
+                }
                 return;
             }
             let running = st.docker.containers.iter().filter(|c| c.running()).count();
@@ -494,11 +501,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(7.0);
             match builds.as_slice() {
                 [only] => {
-                    let label = if let Some(step) = only.step.as_ref().filter(|s| s.total > 0) {
-                        tr("build {}").replace("{}", &format!("{}/{}", step.done, step.total))
-                    } else {
-                        tr("Building").to_string()
-                    };
+                    let label =
+                        if let Some(step) = only.step.as_ref().filter(|s| s.total > 0) { tr("build {}").replace("{}", &format!("{}/{}", step.done, step.total)) } else { tr("Building").to_string() };
                     f.text(&label, 12.5, 600, c.text);
                 }
                 many if !many.is_empty() => {

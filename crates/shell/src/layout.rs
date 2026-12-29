@@ -19,7 +19,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Docker) || i.w > 0.0);
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Docker) || i.w > 0.0 || grown.is_some_and(|(g, _)| g == i.kind));
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {

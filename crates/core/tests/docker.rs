@@ -1,26 +1,10 @@
 //! Specification and property tests for `smooth_core::docker`.
 
 use proptest::prelude::*;
-use smooth_core::docker::{
-    builds, bytes, containers, disk, groups, safe_arg, step, usage, Build, Container, Disk, Group,
-    Health, Outcome, State, Step, Usage,
-};
+use smooth_core::docker::{builds, bytes, containers, disk, groups, safe_arg, step, usage, Build, Container, Disk, Group, Health, Outcome, State, Step, Usage};
 
-fn make_container(
-    id: &str,
-    name: &str,
-    project: &str,
-    state: State,
-    health: Health,
-) -> Container {
-    Container {
-        id: id.into(),
-        name: name.into(),
-        project: project.into(),
-        state,
-        health,
-        ..Container::default()
-    }
+fn make_container(id: &str, name: &str, project: &str, state: State, health: Health) -> Container {
+    Container { id: id.into(), name: name.into(), project: project.into(), state, health, ..Container::default() }
 }
 
 fn container_tier(c: &Container) -> u8 {
@@ -187,26 +171,7 @@ fn bytes_parses_si_and_iec_units() {
 
 #[test]
 fn bytes_rejects_invalid_negative_overflow_and_unicode() {
-    for bad in [
-        "",
-        "   ",
-        "--",
-        "N/A",
-        "B",
-        "MiB",
-        "100",
-        "-1B",
-        "-6.754MiB",
-        "10XB",
-        "10foo",
-        "NaNB",
-        "infGiB",
-        "infinityTB",
-        "1e300GB",
-        "999999999999999999999999TiB",
-        "100ＭiB",
-        "100B🦀",
-    ] {
+    for bad in ["", "   ", "--", "N/A", "B", "MiB", "100", "-1B", "-6.754MiB", "10XB", "10foo", "NaNB", "infGiB", "infinityTB", "1e300GB", "999999999999999999999999TiB", "100ＭiB", "100B🦀"] {
         assert_eq!(bytes(bad), None, "expected None for {bad:?}");
     }
 }
@@ -227,31 +192,9 @@ fn usage_parses_real_stats_and_stopped_dashes() {
     let got = usage(raw);
     assert_eq!(got.len(), 3);
 
-    assert_eq!(
-        got[0],
-        Usage {
-            id: "2c546a52628c".into(),
-            cpu: 0.0,
-            mem_used: 7_082_082,
-            mem_limit: 268_435_456,
-            net: "1.21kB / 126B".into(),
-            disk: "0B / 487kB".into(),
-            pids: 9,
-        }
-    );
+    assert_eq!(got[0], Usage { id: "2c546a52628c".into(), cpu: 0.0, mem_used: 7_082_082, mem_limit: 268_435_456, net: "1.21kB / 126B".into(), disk: "0B / 487kB".into(), pids: 9 });
 
-    assert_eq!(
-        got[1],
-        Usage {
-            id: "deadbeef0001".into(),
-            cpu: 0.0,
-            mem_used: 0,
-            mem_limit: 0,
-            net: "--".into(),
-            disk: "--".into(),
-            pids: 0,
-        }
-    );
+    assert_eq!(got[1], Usage { id: "deadbeef0001".into(), cpu: 0.0, mem_used: 0, mem_limit: 0, net: "--".into(), disk: "--".into(), pids: 0 });
 
     assert_eq!(got[2].id, "aaaa1111bbbb");
     assert!((got[2].cpu - 142.75).abs() < 0.01);
@@ -266,11 +209,7 @@ fn usage_skips_garbage_wrong_types_and_handles_overflow() {
     assert!(usage("not json\n[]\n42\n{}\n{\"ID\":\"\"}\n{\"ID\":123}\n").is_empty());
 
     // Overflowing PIDs and unicode fields in an otherwise valid JSON object must not panic.
-    let raw = concat!(
-        "garbage line\r\n",
-        r#"{"ID":"abc123","CPUPerc":"bad%","MemUsage":"bad","NetIO":"1kB / 2kB 🐳","BlockIO":"0B / 0B","PIDs":"99999999999999999999"}"#,
-        "\r\n",
-    );
+    let raw = concat!("garbage line\r\n", r#"{"ID":"abc123","CPUPerc":"bad%","MemUsage":"bad","NetIO":"1kB / 2kB 🐳","BlockIO":"0B / 0B","PIDs":"99999999999999999999"}"#, "\r\n",);
     let got = usage(raw);
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].id, "abc123");
@@ -300,20 +239,8 @@ fn builds_parses_real_history_completed_running_and_failed() {
     assert_eq!(
         got,
         vec![
-            Build {
-                reference: "desktop-linux/desktop-linux/runningref00001".into(),
-                name: "backend".into(),
-                outcome: Outcome::Running,
-                created: 1_798_485_341,
-                completed: 0,
-            },
-            Build {
-                reference: "desktop-linux/desktop-linux/r7olyi0dxq2vpjpjwjzly1z0n".into(),
-                name: "frontend".into(),
-                outcome: Outcome::Done,
-                created: 1_798_485_301,
-                completed: 1_798_485_341,
-            },
+            Build { reference: "desktop-linux/desktop-linux/runningref00001".into(), name: "backend".into(), outcome: Outcome::Running, created: 1_798_485_341, completed: 0 },
+            Build { reference: "desktop-linux/desktop-linux/r7olyi0dxq2vpjpjwjzly1z0n".into(), name: "frontend".into(), outcome: Outcome::Done, created: 1_798_485_301, completed: 1_798_485_341 },
             Build {
                 reference: "desktop-linux/desktop-linux/r7olyi0dxq2vpjpjwjzly1z0n".into(),
                 name: "r7olyi0dxq2v".into(),
@@ -321,13 +248,7 @@ fn builds_parses_real_history_completed_running_and_failed() {
                 created: 1_709_208_000,
                 completed: 1_709_208_000,
             },
-            Build {
-                reference: "shortref".into(),
-                name: "shortref".into(),
-                outcome: Outcome::Failed,
-                created: 0,
-                completed: 0,
-            },
+            Build { reference: "shortref".into(), name: "shortref".into(), outcome: Outcome::Failed, created: 0, completed: 0 },
         ]
     );
 }
@@ -360,35 +281,11 @@ fn step_parses_real_buildkit_log_lines() {
     assert_eq!(step("#6 DONE 20.2s"), None);
     assert_eq!(step("#6 CACHED"), None);
 
-    assert_eq!(
-        step("#5 [2/4] RUN echo a"),
-        Some(Step {
-            stage: String::new(),
-            done: 2,
-            total: 4,
-            text: "RUN echo a".into(),
-        })
-    );
+    assert_eq!(step("#5 [2/4] RUN echo a"), Some(Step { stage: String::new(), done: 2, total: 4, text: "RUN echo a".into() }));
 
-    assert_eq!(
-        step("#9 [builder 3/8] RUN pnpm build"),
-        Some(Step {
-            stage: "builder".into(),
-            done: 3,
-            total: 8,
-            text: "RUN pnpm build".into(),
-        })
-    );
+    assert_eq!(step("#9 [builder 3/8] RUN pnpm build"), Some(Step { stage: "builder".into(), done: 3, total: 8, text: "RUN pnpm build".into() }));
 
-    assert_eq!(
-        step("#10 [linux/amd64 stage-1 2/5] COPY . ."),
-        Some(Step {
-            stage: "linux/amd64 stage-1".into(),
-            done: 2,
-            total: 5,
-            text: "COPY . .".into(),
-        })
-    );
+    assert_eq!(step("#10 [linux/amd64 stage-1 2/5] COPY . ."), Some(Step { stage: "linux/amd64 stage-1".into(), done: 2, total: 5, text: "COPY . .".into() }));
 }
 
 #[test]
@@ -409,15 +306,7 @@ fn step_edge_cases_malformed_overflow_crlf_unicode() {
         assert_eq!(step(line), None, "expected None for {line:?}");
     }
 
-    assert_eq!(
-        step("#5 [1/2] RUN echo \"xin chào 🐳\"\r"),
-        Some(Step {
-            stage: String::new(),
-            done: 1,
-            total: 2,
-            text: "RUN echo \"xin chào 🐳\"".into(),
-        })
-    );
+    assert_eq!(step("#5 [1/2] RUN echo \"xin chào 🐳\"\r"), Some(Step { stage: String::new(), done: 1, total: 2, text: "RUN echo \"xin chào 🐳\"".into() }));
 }
 
 // ---------- disk() ----------
@@ -435,14 +324,7 @@ fn disk_parses_real_system_df_output() {
         "\n",
     );
 
-    assert_eq!(
-        disk(raw),
-        Some(Disk {
-            images: "19.64GB".into(),
-            volumes: "12GB".into(),
-            cache: "25.4GB".into(),
-        })
-    );
+    assert_eq!(disk(raw), Some(Disk { images: "19.64GB".into(), volumes: "12GB".into(), cache: "25.4GB".into() }));
 }
 
 #[test]
@@ -451,26 +333,12 @@ fn disk_edge_cases_empty_partial_containers_only_garbage() {
     assert_eq!(disk("not json\n{}\n[]\n"), None);
 
     // Only Containers present -> None (none of images, volumes, cache).
-    let containers_only =
-        r#"{"Active":"1","Reclaimable":"0B","Size":"10MB","TotalCount":"1","Type":"Containers"}"#;
+    let containers_only = r#"{"Active":"1","Reclaimable":"0B","Size":"10MB","TotalCount":"1","Type":"Containers"}"#;
     assert_eq!(disk(containers_only), None);
 
     // Partial: only Images present, mixed with garbage and wrong types.
-    let partial = concat!(
-        "garbage\r\n",
-        r#"{"Type":"Local Volumes","Size":12345}"#,
-        "\r\n",
-        r#"{"Type":"Images","Size":"19.64GB"}"#,
-        "\r\n",
-    );
-    assert_eq!(
-        disk(partial),
-        Some(Disk {
-            images: "19.64GB".into(),
-            volumes: String::new(),
-            cache: String::new(),
-        })
-    );
+    let partial = concat!("garbage\r\n", r#"{"Type":"Local Volumes","Size":12345}"#, "\r\n", r#"{"Type":"Images","Size":"19.64GB"}"#, "\r\n",);
+    assert_eq!(disk(partial), Some(Disk { images: "19.64GB".into(), volumes: String::new(), cache: String::new() }));
 }
 
 // ---------- groups() ----------
@@ -519,17 +387,7 @@ fn groups_empty_input() {
 
 #[test]
 fn safe_arg_accepts_valid_ids_and_refs_and_rejects_unsafe_inputs() {
-    for ok in [
-        "278439cb91e0",
-        "desktop-linux/desktop-linux/r7olyi0dxq2vpjpjwjzly1z0n",
-        "a",
-        "Z0",
-        "foo_bar.baz-1/2",
-        "123-456",
-        "/leading/slash",
-        ".dot",
-        "_under",
-    ] {
+    for ok in ["278439cb91e0", "desktop-linux/desktop-linux/r7olyi0dxq2vpjpjwjzly1z0n", "a", "Z0", "foo_bar.baz-1/2", "123-456", "/leading/slash", ".dot", "_under"] {
         assert!(safe_arg(ok), "expected safe_arg({ok:?}) == true");
     }
 
@@ -569,37 +427,16 @@ fn safe_arg_accepts_valid_ids_and_refs_and_rejects_unsafe_inputs() {
 // ---------- Property tests ----------
 
 fn arb_state() -> impl Strategy<Value = State> {
-    prop_oneof![
-        Just(State::Running),
-        Just(State::Paused),
-        Just(State::Restarting),
-        Just(State::Exited),
-        Just(State::Created),
-        Just(State::Dead),
-        Just(State::Other),
-    ]
+    prop_oneof![Just(State::Running), Just(State::Paused), Just(State::Restarting), Just(State::Exited), Just(State::Created), Just(State::Dead), Just(State::Other),]
 }
 
 fn arb_health() -> impl Strategy<Value = Health> {
-    prop_oneof![
-        Just(Health::Unknown),
-        Just(Health::Starting),
-        Just(Health::Healthy),
-        Just(Health::Unhealthy),
-    ]
+    prop_oneof![Just(Health::Unknown), Just(Health::Starting), Just(Health::Healthy), Just(Health::Unhealthy),]
 }
 
 fn arb_container() -> impl Strategy<Value = Container> {
-    (
-        "[a-z0-9]{1,8}",
-        "[a-zA-Z0-9_-]{0,12}",
-        prop_oneof![Just(String::new()), "[a-z0-9_-]{1,8}"],
-        arb_state(),
-        arb_health(),
-    )
-        .prop_map(|(id, name, project, state, health)| {
-            make_container(&id, &name, &project, state, health)
-        })
+    ("[a-z0-9]{1,8}", "[a-zA-Z0-9_-]{0,12}", prop_oneof![Just(String::new()), "[a-z0-9_-]{1,8}"], arb_state(), arb_health())
+        .prop_map(|(id, name, project, state, health)| make_container(&id, &name, &project, state, health))
 }
 
 proptest! {

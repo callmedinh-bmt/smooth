@@ -5,14 +5,63 @@ use smooth_core::docker;
 use smooth_platform::util::{self, thread};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Holds a Windows Job Object with `KILL_ON_JOB_CLOSE` so killing/dropping also terminates child processes (e.g. `docker-buildx.exe`).
+struct Job(HANDLE);
+unsafe impl Send for Job {}
+
+impl Job {
+    fn new() -> Option<Self> {
+        unsafe {
+            let h = CreateJobObjectW(None, None).ok()?;
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                h,
+                JobObjectExtendedLimitInformation,
+                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok.is_err() {
+                let _ = CloseHandle(h);
+                return None;
+            }
+            Some(Self(h))
+        }
+    }
+
+    fn assign(&self, child: &Child) -> bool {
+        unsafe { AssignProcessToJobObject(self.0, HANDLE(child.as_raw_handle())).is_ok() }
+    }
+
+    fn terminate(&self) {
+        unsafe {
+            let _ = TerminateJobObject(self.0, 1);
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
 
 fn first_line(s: &str) -> String {
     s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string()
@@ -20,14 +69,12 @@ fn first_line(s: &str) -> String {
 
 /// Run a command with no console window, draining stdout and stderr concurrently.
 fn run_cmd(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
-    let mut p = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn()
-        .map_err(|e| first_line(&e.to_string()))?;
+    let job = Job::new();
+    let mut p =
+        Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(|e| first_line(&e.to_string()))?;
+    if let Some(j) = &job {
+        j.assign(&p);
+    }
 
     let mut stdout = p.stdout.take().ok_or_else(|| "missing stdout".to_string())?;
     let mut stderr = p.stderr.take().ok_or_else(|| "missing stderr".to_string())?;
@@ -50,18 +97,25 @@ fn run_cmd(program: &str, args: &[&str], timeout: Duration) -> Result<String, St
         match p.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) if since.elapsed() > timeout => {
+                if let Some(j) = &job {
+                    j.terminate();
+                }
                 let _ = p.kill();
                 let _ = p.wait();
                 break None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => {
+                if let Some(j) = &job {
+                    j.terminate();
+                }
                 let _ = p.kill();
                 let _ = p.wait();
                 return Err(first_line(&e.to_string()));
             }
         }
     };
+    drop(job);
 
     let out_buf = out_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
     let err_buf = err_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
@@ -133,6 +187,7 @@ pub fn action(link: &Link, id: String, act: ContainerAction) {
 struct ChildSlot {
     stopped: bool,
     child: Option<Child>,
+    job: Option<Job>,
 }
 
 /// Manages one `docker buildx history logs --progress plain <ref>` process per running build.
@@ -182,15 +237,27 @@ impl Drop for BuildLogs {
 }
 
 fn kill_slot(slot: &Arc<Mutex<ChildSlot>>) {
-    let mut s = slot.lock().unwrap();
-    s.stopped = true;
-    if let Some(mut c) = s.child.take() {
+    let (job, child) = {
+        let mut s = slot.lock().unwrap();
+        s.stopped = true;
+        (s.job.take(), s.child.take())
+    };
+    if let Some(j) = job {
+        j.terminate();
+        drop(j);
+    }
+    if let Some(mut c) = child {
         let _ = c.kill();
+        // Reap off the UI thread so stopping a build never stalls painting or input.
+        std::thread::spawn(move || {
+            let _ = c.wait();
+        });
     }
 }
 
 fn spawn_build_log(reference: String, slot: Arc<Mutex<ChildSlot>>, link: Link) {
     thread("docker build log", move || {
+        let job = Job::new();
         let spawned = Command::new("docker")
             .args(["buildx", "history", "logs", "--progress", "plain", &reference])
             .stdin(Stdio::null())
@@ -206,6 +273,9 @@ fn spawn_build_log(reference: String, slot: Arc<Mutex<ChildSlot>>, link: Link) {
                 return;
             }
         };
+        if let Some(j) = &job {
+            j.assign(&child);
+        }
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -213,10 +283,15 @@ fn spawn_build_log(reference: String, slot: Arc<Mutex<ChildSlot>>, link: Link) {
         {
             let mut s = slot.lock().unwrap();
             if s.stopped {
+                if let Some(j) = job {
+                    j.terminate();
+                    drop(j);
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return;
             }
+            s.job = job;
             s.child = Some(child);
         }
 
@@ -240,7 +315,12 @@ fn spawn_build_log(reference: String, slot: Arc<Mutex<ChildSlot>>, link: Link) {
             let _ = t.join();
         }
 
-        if let Some(mut c) = slot.lock().unwrap().child.take() {
+        let (job, child) = {
+            let mut s = slot.lock().unwrap();
+            (s.job.take(), s.child.take())
+        };
+        drop(job);
+        if let Some(mut c) = child {
             let _ = c.wait();
         }
         link.send(Msg::DockerLogDone(reference));
@@ -287,10 +367,7 @@ mod tests {
 
     #[test]
     fn run_cmd_handles_large_stdout_and_stderr() {
-        let f = write_cmd(
-            "big",
-            "@for /L %%i in (1,1,1200) do @echo out-padding-line-0123456789abcdef\r\n@for /L %%i in (1,1,1200) do @echo err-padding-line-0123456789abcdef 1>&2\r\n",
-        );
+        let f = write_cmd("big", "@for /L %%i in (1,1,1200) do @echo out-padding-line-0123456789abcdef\r\n@for /L %%i in (1,1,1200) do @echo err-padding-line-0123456789abcdef 1>&2\r\n");
         let out = run_cmd(f.0.to_str().unwrap(), &[], Duration::from_secs(10)).expect("should not deadlock");
         assert!(out.lines().count() >= 1200);
     }

@@ -6,7 +6,7 @@ This is the map: what the parts are, which rules hold them together, and the rea
 
 1. **The taskbar can always be brought back.** Everything that touches it is written so that the program may die on the next line.
 2. **Nothing runs when nothing happens.** The program sleeps in `GetMessageW`. There are no frames, no polling for things that can
-   announce themselves, and what must be polled (processor load, for example) is polled only while it is on screen. Detailed CPU/GPU clock, temperature, VRAM and memory readings are read only while their panel is open, the processor island on the bar reads only GPU load via PDH without waking a discrete card, and the network speed test contacts Cloudflare on its own
+   announce themselves, and what must be polled (processor load, for example) is polled only while it is on screen. Detailed CPU/GPU clock, temperature, VRAM and memory readings are read only while their panel is open, the processor island on the bar reads only GPU load via PDH without waking a discrete card, and the `docker` command is asked only while the Docker island is on the bar (container figures only while its panel is open), the network speed test contacts Cloudflare on its own
    thread only when clicked.
 3. **What moves is moved by the compositor.** The program says where things should end up; Windows' own compositor gets them
    there, on its own thread and at the refresh rate of each screen. A busy program does not make a movement stutter.

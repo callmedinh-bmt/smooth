@@ -61,7 +61,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
                 (404.0, (PAD * 2.0 + 34.0 + inner).min(max).min(880.0))
             }
             Island::Docker => {
-                let head = if st.docker.up == Some(true) && !st.docker.containers.is_empty() { 54.0 } else { 30.0 };
+                let head = if st.docker.up == Some(true) && !st.docker.containers.is_empty() { 56.0 } else { 30.0 };
                 let inner = docker_body_h(st);
                 (DOCKER_W, (PAD * 2.0 + head + inner).min(max).min(880.0))
             }
@@ -689,15 +689,16 @@ const DOCKER_CARD_PX: f32 = 13.0;
 const DOCKER_CARD_PY: f32 = 11.0;
 
 fn docker_find_usage<'a>(st: &'a State, id: &str) -> Option<&'a smooth_core::docker::Usage> {
-    st.docker
-        .usage
-        .iter()
-        .find(|u| u.id == id || (!u.id.is_empty() && (id.starts_with(&u.id) || u.id.starts_with(id))))
+    st.docker.usage.iter().find(|u| u.id == id || (!u.id.is_empty() && (id.starts_with(&u.id) || u.id.starts_with(id))))
 }
 
 fn docker_fmt_cpu(cpu: f32) -> String {
     let s = if cpu >= 10.0 || (cpu - cpu.round()).abs() < 0.05 { format!("{cpu:.0}") } else { format!("{cpu:.1}") };
-    if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }
+    if smooth_core::i18n::decimal_comma() {
+        s.replace('.', ",")
+    } else {
+        s
+    }
 }
 
 fn docker_fmt_elapsed(secs: i64) -> String {
@@ -811,8 +812,14 @@ fn docker_panel(ui: &mut Ui, mut a: Rect) {
     };
     title(ui, &mut a, "Docker", &right);
     if st.docker.up == Some(true) && !st.docker.containers.is_empty() {
-        let cpu: f32 = st.docker.usage.iter().map(|u| u.cpu).sum();
-        let mem: u64 = st.docker.usage.iter().map(|u| u.mem_used).sum();
+        let mut cpu = 0.0f32;
+        let mut mem = 0u64;
+        for ctr in st.docker.containers.iter().filter(|x| x.running()) {
+            if let Some(u) = docker_find_usage(st, &ctr.id) {
+                cpu += u.cpu;
+                mem += u.mem_used;
+            }
+        }
         let summary = format!("CPU {}% · RAM {}", docker_fmt_cpu(cpu), bytes(mem));
         ui.text(&summary, a.cut_top(18.0), 12.0, 400, c.dim);
         a.cut_top(8.0);
@@ -887,7 +894,11 @@ fn docker_build_card(ui: &mut Ui, r: Rect, e: &BuildEntry, now_utc: i64) {
     let mut head = q.cut_top(22.0);
     let elapsed = if b.created > 0 {
         let end = if b.outcome == Outcome::Running { now_utc } else { b.completed };
-        if end >= b.created { docker_fmt_elapsed(end - b.created) } else { String::new() }
+        if end >= b.created {
+            docker_fmt_elapsed(end - b.created)
+        } else {
+            String::new()
+        }
     } else {
         String::new()
     };
@@ -898,11 +909,7 @@ fn docker_build_card(ui: &mut Ui, r: Rect, e: &BuildEntry, now_utc: i64) {
     ui.text(&b.name, head, 13.5, 600, c.text);
 
     if let Some(step) = &e.step {
-        let prefix = if step.stage.is_empty() {
-            format!("[{}/{}]", step.done, step.total)
-        } else {
-            format!("[{} {}/{}]", step.stage, step.done, step.total)
-        };
+        let prefix = if step.stage.is_empty() { format!("[{}/{}]", step.done, step.total) } else { format!("[{} {}/{}]", step.stage, step.done, step.total) };
         let line = if step.text.is_empty() { prefix } else { format!("{prefix} {}", step.text) };
         ui.text(&line, q.cut_top(18.0), 12.0, 400, c.dim);
     }
@@ -967,12 +974,7 @@ fn docker_container_row(ui: &mut Ui, r: Rect, ctr: &smooth_core::docker::Contain
 
     let busy = st.docker.busy.get(&ctr.id).copied();
     let disabled = busy.is_some();
-    let confirming = |act: ContainerAction| {
-        st.docker
-            .confirm
-            .as_ref()
-            .is_some_and(|(id, a, at)| *id == ctr.id && *a == act && at.elapsed() < std::time::Duration::from_secs(3))
-    };
+    let confirming = |act: ContainerAction| st.docker.confirm.as_ref().is_some_and(|(id, a, at)| *id == ctr.id && *a == act && at.elapsed() < std::time::Duration::from_secs(3));
 
     // Buttons on the right (drawn right-to-left).
     let btn_h = 22.0;
