@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Island Docker</title>
+<style>
+body{margin:0;padding:32px 16px;background:#14161a;color:#eceef2;font:14px/1.5 "Segoe UI Variable Text","Segoe UI",sans-serif}
+main{max-width:860px;margin:auto}h1{font-size:22px}h2{font-size:16px;margin-top:32px}h3{font-size:13.5px;margin-top:18px}p,li,td{color:#a8adb8}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid #ffffff14;vertical-align:top;font-size:13px}th{font-weight:400;font-size:11.5px;color:#a8adb8}
+.row{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}.panel{width:368px;max-width:100%;background:#1e2127;border-radius:18px;padding:18px;box-sizing:border-box}
+.card{background:#282c34;border-radius:12px;padding:11px 13px;margin-top:10px}.line{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.c{padding:6px 0;font-variant-numeric:tabular-nums}.sub{color:#a8adb8;font-size:12px}.b{display:inline-block;min-width:26px;padding:2px 6px;border-radius:7px;background:#363a43;text-align:center;font-size:12px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:4px;background:#6fd39a;margin-right:7px}.off{background:#666}.sick{background:#f07a7a}
+.bar{height:6px;border-radius:3px;background:#ffffff14;margin-top:6px}.bar i{display:block;height:6px;border-radius:3px;background:#8ab4ff}
+.pill{display:inline-block;background:#1e2127;border-radius:99px;padding:7px 16px;margin-right:10px}
+</style><main>
+<h1>Island Docker</h1>
+<p>Người dùng: lập trình viên chạy nhiều project Compose. Muốn liếc thanh là biết container nào lỗi, build tới đâu; muốn dừng / chạy lại / xem log mà không mở Docker Desktop.</p>
+
+<h2>Cách làm</h2>
+<table><tr><th>Phương án</th><th>Đánh đổi</th></tr>
+<tr><td><b>A. Gọi lệnh <code>docker</code> (chọn)</b></td><td>Không thêm thư viện, theo mẫu gọi <code>agy</code> đang có. Mỗi lần lấy số liệu mất khoảng 2 giây nên chạy ở thread riêng.</td></tr>
+<tr><td>B. Docker Engine API qua named pipe</td><td>Nhanh hơn, nhưng thêm bollard + tokio (nặng), và tiến độ build phải đi qua giao thức riêng của BuildKit.</td></tr>
+<tr><td>C. A kèm nghe <code>docker events</code></td><td>Trạng thái cập nhật tức thì, đổi lại thêm một tiến trình phải trông coi. Chưa cần.</td></tr></table>
+
+<h2>Trên thanh</h2>
+<p><span class="pill">▣ 18</span><span class="pill">▣ 18 · <span style="color:#f07a7a">1 lỗi</span></span><span class="pill">▣ build 3/4</span></p>
+<p class="sub">Số container đang chạy; có container unhealthy / restarting thì thêm số lỗi; đang build thì ưu tiên hiện bước. Không hiện CPU / RAM trên thanh vì phải đo liên tục (trái luật 2 của DESIGN.md).</p>
+
+<h2>Bảng</h2>
+<div class="row">
+<div class="panel"><div class="line"><b>Docker</b><span class="sub">18 chạy · 9 dừng</span></div>
+<div class="sub">CPU 3.1% · RAM 1.2 GB</div>
+<div class="card"><div class="sub">Đang build</div><div class="line"><b>backend</b><span class="sub">0:41</span></div><div class="sub">[builder 3/4] RUN pnpm build</div><div class="bar"><i style="width:75%"></i></div></div>
+<div class="card"><div class="sub">scansys</div>
+<div class="c"><div class="line"><span><i class="dot"></i>postgres</span><span><span class="b">■</span> <span class="b">⟳</span> <span class="b">≡</span></span></div><div class="sub">CPU 0.1% · 260 MB / 1 GB · healthy</div></div>
+<div class="c"><div class="line"><span><i class="dot sick"></i>api</span><span><span class="b" style="color:#f0b866">Dừng?</span> <span class="b">⟳</span> <span class="b">≡</span></span></div><div class="sub">CPU 41% · 120 MB / 512 MB · unhealthy</div></div>
+<div class="c"><div class="line"><span><i class="dot off"></i>worker</span><span><span class="b">▶</span> <span class="b">≡</span></span></div><div class="sub">Exited (1) 3 giờ trước</div></div></div>
+<div class="card line"><span class="sub">itmc-hub · 4 đã dừng</span><span class="sub">▸</span></div>
+<p class="sub">Image 19.6 GB · Volume 12 GB · Build cache 25.4 GB</p></div>
+<div class="panel"><div class="line"><b>Docker</b></div><div class="card sub">Đang đọc Docker…</div><div class="card sub">Chưa có container nào.</div><div class="card sub">Docker đang tắt.</div><div class="card"><span class="sub" style="color:#f07a7a">Không dừng được: permission denied</span></div></div>
+</div>
+
+<h2>Số liệu</h2>
+<table><tr><th>Chỗ</th><th>Hiện</th><th>Lệnh</th><th>Khi nào đọc</th></tr>
+<tr><td>Thanh, danh sách</td><td>tên, project, service, trạng thái, health</td><td><code>docker ps -a --format</code> (nhãn lấy bằng <code>.Label</code>)</td><td>island đang bật: 10 giây; bảng mở: 3 giây</td></tr>
+<tr><td>Dòng container</td><td>CPU %, RAM dùng / giới hạn</td><td><code>docker stats --no-stream</code></td><td>chỉ khi bảng mở</td></tr>
+<tr><td>Bấm tên container (dòng nở ra, bấm lại để thu)</td><td>image, port, uptime, Network I/O, Disk I/O, PIDs</td><td>hai lệnh trên</td><td>chỉ khi bảng mở</td></tr>
+<tr><td>Build</td><td>tên, bước hiện tại, thời gian</td><td><code>docker buildx history ls</code>, <code>… logs --progress plain &lt;ref&gt;</code></td><td>island đang bật: 5 giây; mỗi build đang chạy giữ một luồng log</td></tr>
+<tr><td>Cuối bảng</td><td>dung lượng image, volume, build cache</td><td><code>docker system df</code></td><td>khi mở bảng, giữ kết quả 5 phút</td></tr></table>
+
+<h2>Quy tắc</h2>
+<ul>
+<li>Nút: ▶ start, ■ stop, ⟳ restart, ≡ log. Stop và restart phải bấm lần hai (nút đổi thành "Dừng?" / "Chạy lại?" trong 3 giây). Không có nút xoá.</li>
+<li>Đang thực hiện thì dòng ghi "Đang dừng…" và khoá nút; lỗi thì hiện dòng đầu của thông báo ngay dưới container trong 10 giây.</li>
+<li>Log mở cửa sổ mới bằng <code>cmd.exe /k docker logs -f --tail 200 &lt;id&gt;</code>; bấm dòng build thì <code>cmd.exe /k docker buildx history logs &lt;ref&gt;</code>. ID / ref chỉ được chứa chữ, số và <code>/ _ . -</code>, khác thì không chạy.</li>
+<li>Nhóm theo project Compose, container không thuộc project vào nhóm "Khác". Nhóm lỗi lên đầu; nhóm đã dừng hết thu thành một dòng, bấm để mở. Bảng cuộn khi dài.</li>
+<li>Build: thanh tiến độ theo bước <code>[x/y]</code> mới nhất trong log (của stage đó, không phải toàn bộ). Lịch sử không có tổng số bước khi đang chạy (đã đo: 0/0). Xong hoặc lỗi thì giữ dòng kết quả 60 giây. Nhiều build cùng lúc: bảng liệt kê đủ, thanh ghi "2 build". Vừa build vừa có container lỗi thì thanh ghi cả hai ("build 3/4 · 1 lỗi"). Build không có tên thì hiện ref rút gọn.</li>
+<li>Không có lệnh <code>docker</code>, Docker tắt hoặc chưa đọc được lần đầu: island ẩn khỏi thanh và thử lại mỗi 30 giây. Tắt giữa lúc bảng đang mở: giữ bảng với dòng "Docker đang tắt", đóng bảng thì island ẩn. Settings ghi "Docker đang tắt" cạnh công tắc. Không tự bật Docker.</li>
+<li>Bảng mở: <code>docker stats</code> gọi lại sau khi lần trước xong, cách nhau tối thiểu 3 giây.</li>
+<li>Island mặc định chưa có trên thanh; bật bằng công tắc trong Settings. Chuỗi mới có trong các file ngôn ngữ.</li>
+<li>Mỗi lệnh có timeout 30 giây (trừ luồng log build đang chạy: kết thúc khi build xong, và bị kill khi tắt island, Docker tắt hoặc thoát app), không hiện cửa sổ console. Lỗi đọc thì giữ số liệu cũ một lần, sau đó báo Docker tắt.</li>
+</ul>
+
+<h2>Ngoài phạm vi</h2>
+<p>Xoá container / image / volume, prune, start/stop cả project, huỷ build, biểu đồ theo thời gian, thông báo khi build xong, Kubernetes, Docker ở máy khác.</p>
+
+<h2>Kiểm tra</h2>
+<p>Phần đọc output (ps, stats, history, log build, system df) nằm trong <code>crates/core/src/docker.rs</code> và có test bằng output thật. Gọi lệnh ở <code>crates/shell</code>. Dựng ảnh bằng <code>--render</code> để soi giao diện, rồi bấm thử trên app thật. Không cần k6 (không có API hay database). Để người làm quyết: tên hàm, cách chia thread, biểu tượng island.</p>
+</main></html>
