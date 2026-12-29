@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Island Docker</title>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Island Docker</title>
 <style>
 body{margin:0;padding:32px 16px;background:#14161a;color:#eceef2;font:14px/1.5 "Segoe UI Variable Text","Segoe UI",sans-serif}
 main{max-width:860px;margin:auto}h1{font-size:22px}h2{font-size:16px;margin-top:32px}h3{font-size:13.5px;margin-top:18px}p,li,td{color:#a8adb8}
@@ -10,7 +10,7 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:5px 10px
 .dot{display:inline-block;width:8px;height:8px;border-radius:4px;background:#6fd39a;margin-right:7px}.off{background:#666}.sick{background:#f07a7a}
 .bar{height:6px;border-radius:3px;background:#ffffff14;margin-top:6px}.bar i{display:block;height:6px;border-radius:3px;background:#8ab4ff}
 .pill{display:inline-block;background:#1e2127;border-radius:99px;padding:7px 16px;margin-right:10px}
-</style><main>
+</style></head><body><main>
 <h1>Island Docker</h1>
 <p>Người dùng: lập trình viên chạy nhiều project Compose. Muốn liếc thanh là biết container nào lỗi, build tới đâu; muốn dừng / chạy lại / xem log mà không mở Docker Desktop.</p>
 
@@ -64,4 +64,4 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:5px 10px
 
 <h2>Kiểm tra</h2>
 <p>Phần đọc output (ps, stats, history, log build, system df) nằm trong <code>crates/core/src/docker.rs</code> và có test bằng output thật. Gọi lệnh ở <code>crates/shell</code>. Dựng ảnh bằng <code>--render</code> để soi giao diện, rồi bấm thử trên app thật. Không cần k6 (không có API hay database). Để người làm quyết: tên hàm, cách chia thread, biểu tượng island.</p>
-</main></html>
+</main></body></html>
