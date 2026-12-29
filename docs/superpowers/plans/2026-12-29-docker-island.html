@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><title>Plan: island Docker</title></head>
+<body style="max-width:760px;margin:32px auto;font:14px/1.6 'Segoe UI',sans-serif">
+<h1>Plan: island Docker</h1>
+<p>Spec: <code>docs/design/docker-island.html</code>. Test trước, implement sau, mỗi mốc một commit.</p>
+<ol>
+<li><b>Parser</b> (<code>core/src/docker.rs</code>, <code>core/tests/docker.rs</code>): <code>containers, usage, bytes, builds, step, disk, groups, safe_arg</code>.</li>
+<li><b>Dữ liệu và hành động</b> (<code>core/config.rs</code> Island::Docker; <code>shell/docker.rs</code> mới, <code>state.rs</code>, <code>jobs.rs</code>, <code>app.rs</code>): thread đọc Docker, luồng log build, start/stop/restart/log, xác nhận bấm lần hai.</li>
+<li><b>Giao diện</b> (<code>views/bar.rs</code>, <code>views/widgets.rs</code>, <code>views/settings.rs</code>, <code>layout.rs</code>, <code>render.rs</code>, <code>core/lang/*.txt</code>).</li>
+<li><b>Kiểm tra</b> (agent khác): fmt, clippy, test, ảnh <code>--render</code>, chạy với Docker thật.</li>
+</ol>
+<h2>Dễ sai, phải soát</h2>
+<ul><li>Không đọc Docker khi island không có trên thanh.</li><li>Không để sót tiến trình <code>docker.exe</code> theo dõi log.</li><li>ID không qua <code>safe_arg</code> thì không chạy lệnh.</li><li>Không chặn luồng giao diện khi gọi <code>docker</code>.</li><li>Người dùng cũ: island mặc định tắt, cấu hình cũ giữ nguyên.</li></ul>
+</body></html>
