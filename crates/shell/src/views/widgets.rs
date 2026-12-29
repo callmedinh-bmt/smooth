@@ -797,14 +797,10 @@ fn docker_prune_warn(kind: PruneKind) -> &'static str {
     }
 }
 
-fn docker_prune_h(st: &State) -> f32 {
-    let mut h = 10.0 + 30.0;
-    if st.docker.prune_confirm.is_some() {
-        h += 6.0 + 32.0;
-    } else if st.docker.prune_note.is_some() {
-        h += 6.0 + 18.0;
-    }
-    h
+fn docker_prune_h() -> f32 {
+    // The warning or result below the buttons keeps its room even when empty: a panel growing upwards from a
+    // bottom bar would otherwise move the buttons from under the pointer.
+    10.0 + 30.0 + 6.0 + 32.0
 }
 
 fn docker_disk_line(d: &smooth_core::docker::Disk) -> String {
@@ -825,10 +821,7 @@ fn docker_body_h(st: &State) -> f32 {
     if st.docker.up != Some(true) {
         return 52.0;
     }
-    if st.docker.containers.is_empty() && st.docker.builds.is_empty() {
-        return 52.0;
-    }
-    let mut h = 0.0;
+    let mut h = if st.docker.containers.is_empty() && st.docker.builds.is_empty() { 52.0 } else { 0.0 };
     for e in &st.docker.builds {
         if h > 0.0 {
             h += DOCKER_GAP;
@@ -845,7 +838,7 @@ fn docker_body_h(st: &State) -> f32 {
     if st.docker.disk.as_ref().is_some_and(|d| !docker_disk_line(d).is_empty()) {
         h += 12.0 + 20.0;
     }
-    h += docker_prune_h(st);
+    h += docker_prune_h();
     h
 }
 
@@ -899,7 +892,8 @@ fn docker_body(ui: &mut Ui, mut a: Rect) {
         let r = a.cut_top(46.0);
         ui.card(r);
         ui.text(tr("No containers yet."), r.inset(DOCKER_CARD_PX, 0.0), 12.5, 400, c.dim);
-        return;
+        // Images and build cache can still be cleaned, so the disk line and prune buttons follow.
+        a.cut_top(6.0);
     }
 
     let now_utc = utc(st);
@@ -1055,7 +1049,8 @@ fn docker_group_card(ui: &mut Ui, r: Rect, g: &smooth_core::docker::Group) {
             } else {
                 (tr("Stop all"), c.text)
             };
-            let w = (ui.p.measure(label, 11.5, 400) + 14.0).max(52.0);
+            // As wide for "Stop?" as for "Stop all", so the confirming click cannot miss.
+            let w = [label, tr("Stop all"), tr("Stop?")].into_iter().map(|s| ui.p.measure(s, 11.5, 400) + 14.0).fold(52.0, f32::max);
             let btn_h = 20.0;
             let slot = head.cut_right(w);
             docker_btn(ui, rect(slot.x, head.cy() - btn_h / 2.0, slot.w, btn_h), label, col, Act::DockerStopProject(g.project.clone()), tr("Stop all"), busy);
@@ -1088,7 +1083,7 @@ fn docker_container_row(ui: &mut Ui, r: Rect, ctr: &smooth_core::docker::Contain
     let mut top = q.cut_top(24.0);
 
     let busy = st.docker.busy.get(&ctr.id).copied();
-    let disabled = busy.is_some();
+    let disabled = busy.is_some() || st.docker.busy_projects.contains(&ctr.project);
     let confirming = |act: ContainerAction| st.docker.confirm.as_ref().is_some_and(|(id, a, at)| *id == ctr.id && *a == act && at.elapsed() < std::time::Duration::from_secs(3));
 
     // Buttons on the right (drawn right-to-left).

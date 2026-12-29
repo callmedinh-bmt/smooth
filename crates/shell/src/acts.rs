@@ -453,7 +453,7 @@ impl App {
     }
 
     fn docker_container(&mut self, id: String, action: ContainerAction) {
-        if !smooth_core::docker::safe_arg(&id) || self.st.docker.busy.contains_key(&id) {
+        if !smooth_core::docker::safe_arg(&id) || self.st.docker.busy.contains_key(&id) || self.st.docker.containers.iter().any(|c| c.id == id && self.st.docker.busy_projects.contains(&c.project)) {
             return;
         }
         if matches!(action, ContainerAction::Stop | ContainerAction::Restart) {

@@ -19,7 +19,7 @@ use windows::Win32::System::JobObjects::{
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
-const PRUNE_TIMEOUT: Duration = Duration::from_secs(600);
+const LONG_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Holds a Windows Job Object with `KILL_ON_JOB_CLOSE` so killing/dropping also terminates child processes (e.g. `docker-buildx.exe`).
 struct Job(HANDLE);
@@ -199,7 +199,8 @@ pub fn stop_project(link: &Link, project: String, ids: Vec<String>) {
             for id in &ids {
                 args.push(id.as_str());
             }
-            run(&args).map(|_| ())
+            // `docker stop` waits for each container in turn, so many of them outlast the short timeout.
+            run_cmd("docker", &args, LONG_TIMEOUT).map(|_| ())
         };
         link.send(Msg::DockerStopProject(project, res));
     });
@@ -212,7 +213,7 @@ pub fn prune(link: &Link, kind: PruneKind) {
             PruneKind::BuildCache => &["builder", "prune", "-f"],
             PruneKind::System => &["system", "prune", "-f"],
         };
-        let res = run_cmd("docker", args, PRUNE_TIMEOUT).map(|out| reclaimed_line(&out).unwrap_or_else(|| first_line(&out)));
+        let res = run_cmd("docker", args, LONG_TIMEOUT).map(|out| reclaimed_line(&out).unwrap_or_else(|| first_line(&out)));
         link.send(Msg::DockerPrune(kind, res));
     });
 }

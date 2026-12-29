@@ -187,6 +187,8 @@ pub struct App {
     docker_stats_at: Option<Instant>,
     docker_builds_busy: bool,
     docker_disk_busy: bool,
+    /// A prune finished while `system df` was running, so its answer is from before the prune.
+    docker_disk_again: bool,
     docker_fails: u8,
     docker_logs: crate::docker::BuildLogs,
     // The pointer and the keyboard.
@@ -319,6 +321,7 @@ impl App {
             docker_stats_at: None,
             docker_builds_busy: false,
             docker_disk_busy: false,
+            docker_disk_again: false,
             docker_fails: 0,
             docker_logs: crate::docker::BuildLogs::default(),
             hover: None,
@@ -1381,7 +1384,6 @@ impl App {
                             self.st.docker.confirm = None;
                             self.st.docker.confirm_project = None;
                             self.st.docker.busy.clear();
-                            self.st.docker.busy_projects.clear();
                             self.st.docker.errors.clear();
                             self.st.docker.project_errors.clear();
                             self.st.docker.prune_confirm = None;
@@ -1427,6 +1429,12 @@ impl App {
                     self.st.docker.disk = disk;
                     self.st.docker.disk_at = Some(Instant::now());
                     self.dirty |= topic::DOCKER;
+                }
+                if std::mem::take(&mut self.docker_disk_again) {
+                    self.st.docker.disk_at = None;
+                    if self.docker_on() && self.st.docker.up == Some(true) {
+                        self.request_docker_disk();
+                    }
                 }
             }
             Msg::DockerStep(reference, step) => {
@@ -1484,6 +1492,7 @@ impl App {
                     Ok(summary) => {
                         self.st.docker.prune_note = Some((summary, false, Instant::now()));
                         self.st.docker.disk_at = None;
+                        self.docker_disk_again = self.docker_disk_busy;
                         if self.docker_on() && self.st.docker.up == Some(true) {
                             self.request_docker_disk();
                             if self.docker_ps_busy {

@@ -9,7 +9,8 @@ those who use Smooth: what they will notice, in plain words.
 
 - A Docker island, off until you switch it on under Settings → Bar. The bar shows how many containers run, which are in
   trouble and how far a build is. Its panel shows CPU and memory for each container, follows builds, and starts, stops,
-  restarts and opens the log of a container. Stop and restart ask for a second click.
+  restarts and opens the log of a container. Stop and restart ask for a second click. A Compose project
+  can be stopped as a whole, and two red buttons prune the build cache or the system; volumes are never removed.
 - AI limits are coloured by how much is used. One that is over 92 % used, or will run out before it starts over at this pace,
   turns red, and the island shakes and flashes every five seconds until you open it.
 - The AI limits panel counts the tokens Claude Code, Codex and Antigravity used on this PC: input, output, cache and total,

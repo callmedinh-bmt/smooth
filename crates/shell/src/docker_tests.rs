@@ -298,3 +298,112 @@ fn real_docker_start_stop_restart_temp_container() {
     }
     assert_eq!(find_tmp().state, CState::Running);
 }
+
+/// Draws the panel body at its full height (unscrolled) and returns every clickable spot and that height.
+fn docker_body_spots(st: &State) -> (Vec<(smooth_core::Rect, crate::state::Act)>, f32) {
+    let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+    let what = What::Widget(Island::Docker);
+    let (w, h) = widgets::size(st, ctx, &what);
+    let gfx = smooth_compose::Gfx::new().unwrap();
+    let (mut spots, mut height) = (Vec::new(), 0.0);
+    gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+        p.inner(rect(0.0, 0.0, w, h), |p| {
+            let mut ui = Ui::new(p, st, ctx);
+            widgets::draw(&mut ui, &what);
+            let (br, bh) = ui.out.body.expect("docker body");
+            height = bh;
+            p.inner(rect(br.x, br.y, br.w, bh), |p| {
+                let mut body = Ui::new(p, st, ctx);
+                widgets::body(&mut body, &what);
+                spots = body.out.spots.iter().map(|s| (s.r, s.act.clone())).collect();
+            });
+        })
+    })
+    .unwrap();
+    (spots, height)
+}
+
+fn running_project() -> State {
+    let mut st = state_with_docker();
+    st.docker.up = Some(true);
+    st.docker.containers.push(sample_container("abcdef123456", "redis", "demo", CState::Running, Health::Healthy));
+    st
+}
+
+fn with_queue() -> windows::System::DispatcherQueueController {
+    use windows::Win32::System::WinRT::*;
+    let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+    unsafe { CreateDispatcherQueueController(queue) }.unwrap()
+}
+
+/// With no containers left (for instance right after `system prune`) images and build cache can still be
+/// cleaned, and the result of the last prune must still be readable.
+#[test]
+fn docker_prune_row_stays_when_no_containers_are_left() {
+    let _queue = with_queue();
+    let mut st = state_with_docker();
+    st.docker.up = Some(true);
+    st.docker.prune_note = Some(("Total reclaimed space: 1.24GB".into(), false, Instant::now()));
+    let (spots, _) = docker_body_spots(&st);
+    assert!(spots.iter().any(|(_, a)| matches!(a, crate::state::Act::DockerPrune(_))), "no prune button (and no result line) on an empty container list");
+}
+
+/// The bar sits at the bottom by default, so the panel grows upwards: the armed button must keep its
+/// distance to the bottom edge, or the confirming click lands on the warning text.
+#[test]
+fn docker_prune_button_stays_under_the_pointer_when_armed() {
+    let _queue = with_queue();
+    let mut st = running_project();
+    let from_bottom = |st: &State| {
+        let (spots, h) = docker_body_spots(st);
+        let r = spots.iter().find(|(_, a)| matches!(a, crate::state::Act::DockerPrune(crate::state::PruneKind::System))).expect("system prune").0;
+        h - r.bottom()
+    };
+    let idle = from_bottom(&st);
+    st.docker.prune_confirm = Some((crate::state::PruneKind::System, Instant::now()));
+    let armed = from_bottom(&st);
+    assert!((idle - armed).abs() < 0.5, "button moved {}px when armed", armed - idle);
+}
+
+/// "Stop all" is right-aligned and sized to its label, so a narrower "Stop?" leaves the left part of the
+/// button dead for the confirming click. Widths are computed as `docker_group_card` does.
+#[test]
+fn docker_stop_all_button_does_not_shrink_when_armed() {
+    let sh = shared();
+    macro_rules! dict {
+        ($($l:literal),*) => { [$(($l, include_str!(concat!("../../core/src/lang/", $l, ".txt")))),*] };
+    }
+    let mut shrunk = vec![];
+    for (lang, text) in dict!("cs", "de", "es", "fr", "hu", "it", "ja", "ko", "pl", "pt", "ru", "tr", "vi", "zh-cn", "zh-tw") {
+        let width = |key: &str| {
+            let label = text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = ")).expect(key);
+            (sh.measure(label, 11.5, 400, None).0 + 14.0).max(52.0)
+        };
+        let dead = width("Stop all") - width("Stop?");
+        if dead > 0.5 {
+            shrunk.push(format!("{lang}: {dead:.0}px"));
+        }
+    }
+    assert!(shrunk.is_empty(), "left part of the button stops responding when armed: {shrunk:?}");
+}
+
+/// Both prune buttons are half the panel wide (146 px for the label); read the dictionaries directly so the
+/// test does not switch the global language under other tests.
+#[test]
+fn docker_prune_labels_fit_their_buttons_in_every_language() {
+    let sh = shared();
+    macro_rules! dict {
+        ($($l:literal),*) => { [$(($l, include_str!(concat!("../../core/src/lang/", $l, ".txt")))),*] };
+    }
+    let mut cut = vec![];
+    for (lang, text) in dict!("cs", "de", "es", "fr", "hu", "it", "ja", "ko", "pl", "pt", "ru", "tr", "vi", "zh-cn", "zh-tw") {
+        for key in ["Prune build cache", "System prune", "Prune?", "Cleaning…"] {
+            let label = text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = ")).expect(key);
+            let w = sh.measure(label, 13.0, 600, None).0;
+            if w > 146.5 {
+                cut.push(format!("{lang}: {label} ({w:.0}px)"));
+            }
+        }
+    }
+    assert!(cut.is_empty(), "cut off with an ellipsis: {cut:?}");
+}
