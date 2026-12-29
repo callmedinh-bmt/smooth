@@ -11,6 +11,8 @@ those who use Smooth: what they will notice, in plain words.
   turns red, and the island shakes and flashes every five seconds until you open it.
 - The AI limits panel counts the tokens Claude Code, Codex and Antigravity used on this PC: input, output, cache and total,
   for today, the last 7 days, the last 30 or all time.
+- Smooth can send "hi" by itself when a 5-hour limit starts over, so the next window begins right away. Switch it on for
+  Claude, Codex or Antigravity under Settings → AI limits.
 
 ## 0.6.0
 

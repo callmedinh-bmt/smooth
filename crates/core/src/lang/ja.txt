@@ -584,3 +584,7 @@ Total = 合計
 30 days = 30日間
 All time = 全期間
 Counting… = 集計中…
+Open a new 5-hour window by itself = 5時間枠を自動で開始する
+Sends “hi” when a 5-hour limit starts over. It uses a little of your weekly limit. = 5時間の上限がリセットされると「hi」を送信します。週間上限を少しだけ消費します。
+Sent a message {} ago = {}前にメッセージを送信しました
+Could not send a message {} ago = {}前にメッセージを送信できませんでした

@@ -584,3 +584,7 @@ Total = 總計
 30 days = 30 天
 All time = 全部
 Counting… = 統計中…
+Open a new 5-hour window by itself = 自動開啟新的 5 小時視窗
+Sends “hi” when a 5-hour limit starts over. It uses a little of your weekly limit. = 當 5 小時限額重設時傳送「hi」。會消耗少量每週限額。
+Sent a message {} ago = {}前已傳送訊息
+Could not send a message {} ago = {}前無法傳送訊息

@@ -407,6 +407,13 @@ fn rows(l: &mut List, p: Page) {
             }
             l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
             l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
+            l.section(tr("Open a new 5-hour window by itself"));
+            l.note(tr("Sends “hi” when a 5-hour limit starts over. It uses a little of your weekly limit."));
+            l.toggle("Claude", "", cfg.ai.ping_claude, |c| c.ai.ping_claude ^= true);
+            l.toggle("Codex", "", cfg.ai.ping_codex, |c| c.ai.ping_codex ^= true);
+            if st.found.antigravity {
+                l.toggle("Antigravity", "", cfg.ai.ping_antigravity, |c| c.ai.ping_antigravity ^= true);
+            }
             if !st.accounts.is_empty() {
                 l.section(tr("Accounts"));
                 for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {

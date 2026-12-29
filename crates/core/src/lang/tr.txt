@@ -584,3 +584,7 @@ Total = Toplam
 30 days = 30 gün
 All time = Tümü
 Counting… = Sayılıyor…
+Open a new 5-hour window by itself = Yeni 5 saatlik pencereyi kendiliğinden aç
+Sends “hi” when a 5-hour limit starts over. It uses a little of your weekly limit. = 5 saatlik sınır yeniden başladığında "hi" gönderir. Haftalık sınırınızdan biraz kullanır.
+Sent a message {} ago = {} önce mesaj gönderildi
+Could not send a message {} ago = {} önce mesaj gönderilemedi

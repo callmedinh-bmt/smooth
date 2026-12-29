@@ -582,3 +582,7 @@ Total = Total
 30 days = 30 jours
 All time = Tout
 Counting… = Calcul…
+Open a new 5-hour window by itself = Ouvrir automatiquement une nouvelle fenêtre de 5 heures
+Sends “hi” when a 5-hour limit starts over. It uses a little of your weekly limit. = Envoie « hi » quand une limite de 5 heures repart à zéro. Cela utilise un peu de votre limite hebdomadaire.
+Sent a message {} ago = Message envoyé il y a {}
+Could not send a message {} ago = Impossible d’envoyer un message il y a {}

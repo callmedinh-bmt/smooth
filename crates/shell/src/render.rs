@@ -690,6 +690,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
         plan("antigravity-gemini", "Antigravity Gemini", "Antigravity", vec![win("", 12.0, 10800, 18000), win("", 36.0, 3 * 86400, 7 * 86400)], 0),
     ];
+    st.cfg.ai.ping_claude = true;
+    st.pinged.insert("claude".into(), smooth_core::ping::Mark { sent: utc - 240, tries: 1, ok: true });
     st.found = crate::jobs::Found { t3: Some(2), claude: true, antigravity: true, ..Default::default() };
     let tok = |input, output, cached| smooth_core::tokens::Tokens { input, output, cached };
     st.spent = Some([

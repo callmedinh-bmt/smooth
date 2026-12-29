@@ -266,6 +266,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.pinged = store::read(&file("ping.json")).map(|t| smooth_core::ping::marks(&t)).unwrap_or_default();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -1179,6 +1180,20 @@ impl App {
                 let all: Vec<(&str, usage::Window)> = self.st.accounts.iter().flat_map(|p| p.windows.iter().map(|w| (p.id.as_str(), w.clone()))).collect();
                 self.alarm.ringing(&all, util::now());
                 self.demand();
+                if !self.run.hands_off {
+                    let now = util::now();
+                    for id in smooth_core::ping::due(&self.st.cfg.ai, &self.st.accounts, &self.st.pinged, now) {
+                        smooth_core::ping::started(&mut self.st.pinged, &id, now);
+                        let _ = store::write_atomic(&file("ping.json"), smooth_core::ping::marks_text(&self.st.pinged).as_bytes());
+                        jobs::ping(&self.link, id);
+                        self.dirty |= topic::LIMITS;
+                    }
+                }
+            }
+            Msg::Pinged(id, ok) => {
+                smooth_core::ping::finished(&mut st.pinged, &id, ok);
+                let _ = store::write_atomic(&file("ping.json"), smooth_core::ping::marks_text(&st.pinged).as_bytes());
+                self.dirty |= topic::LIMITS;
             }
             Msg::Spent(spent) => {
                 let spent = Some(spent);

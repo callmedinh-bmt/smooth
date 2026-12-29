@@ -57,6 +57,7 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    Pinged(String, bool),
     Spent(smooth_core::tokens::Spent),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
@@ -422,6 +423,14 @@ pub fn agents(link: &Link) {
     thread("agents", move || {
         let rows = os::agents::root().and_then(|r| os::agents::read(&r));
         link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
+    });
+}
+/// Sends one short message to keep a plan's 5-hour window running.
+pub fn ping(link: &Link, id: String) {
+    let link = link.clone();
+    thread("ping", move || {
+        let ok = crate::ping::send(&id);
+        link.send(Msg::Pinged(id, ok));
     });
 }
 /// Counts the tokens the tools wrote down, apart from `limits` as the first look takes a while.

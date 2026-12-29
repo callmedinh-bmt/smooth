@@ -585,3 +585,7 @@ Total = Tổng
 30 days = 30 ngày
 All time = Tất cả
 Counting… = Đang đếm…
+Open a new 5-hour window by itself = Tự mở cửa sổ 5 giờ mới
+Sends “hi” when a 5-hour limit starts over. It uses a little of your weekly limit. = Gửi "hi" khi giới hạn 5 giờ bắt đầu lại. Tốn một ít hạn mức tuần.
+Sent a message {} ago = Đã gửi message {} trước
+Could not send a message {} ago = Gửi message thất bại {} trước

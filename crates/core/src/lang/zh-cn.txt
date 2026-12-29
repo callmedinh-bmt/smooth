@@ -584,3 +584,7 @@ Total = 总计
 30 days = 30 天
 All time = 全部
 Counting… = 统计中…
+Open a new 5-hour window by itself = 自动开启新的 5 小时窗口
+Sends “hi” when a 5-hour limit starts over. It uses a little of your weekly limit. = 当 5 小时限额重置时发送 “hi”。会消耗少量每周限额。
+Sent a message {} ago = {}前已发送消息
+Could not send a message {} ago = {}前无法发送消息

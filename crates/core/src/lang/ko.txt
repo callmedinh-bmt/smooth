@@ -583,3 +583,7 @@ Total = 합계
 30 days = 30일
 All time = 전체
 Counting… = 집계 중…
+Open a new 5-hour window by itself = 새 5시간 기간을 자동으로 열기
+Sends “hi” when a 5-hour limit starts over. It uses a little of your weekly limit. = 5시간 한도가 초기화되면 "hi"를 보냅니다. 주간 한도를 조금 사용합니다.
+Sent a message {} ago = {} 전에 메시지를 보냈습니다
+Could not send a message {} ago = {} 전에 메시지를 보내지 못했습니다

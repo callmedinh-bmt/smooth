@@ -582,3 +582,7 @@ Total = Celkem
 30 days = 30 dní
 All time = Vše
 Counting… = Počítání…
+Open a new 5-hour window by itself = Otevřít nové 5hodinové okno automaticky
+Sends “hi” when a 5-hour limit starts over. It uses a little of your weekly limit. = Pošle „hi“, když se 5hodinový limit obnoví. Spotřebuje to trochu z týdenního limitu.
+Sent a message {} ago = Zpráva odeslána před {}
+Could not send a message {} ago = Zprávu se nepodařilo odeslat před {}

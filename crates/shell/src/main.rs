@@ -11,6 +11,7 @@ mod jobs;
 mod layout;
 mod overlay;
 mod pick;
+mod ping;
 mod render;
 mod search;
 mod spend;

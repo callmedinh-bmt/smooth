@@ -503,12 +503,27 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
-fn plan_height(p: &Plan, now: i64) -> f32 {
-    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
+/// Status of the last message sent for this plan: text and whether it failed.
+fn ping_line(st: &State, p: &Plan, now: i64) -> Option<(String, bool)> {
+    if !smooth_core::ping::enabled(&st.cfg.ai, &p.id) {
+        return None;
+    }
+    let m = st.pinged.get(&p.id)?;
+    let ago = span((now - m.sent).max(0));
+    if m.ok {
+        Some((tr("Sent a message {} ago").replace("{}", &ago), false))
+    } else if now - m.sent > 160 {
+        Some((tr("Could not send a message {} ago").replace("{}", &ago), true))
+    } else {
+        None
+    }
+}
+fn plan_height(st: &State, p: &Plan, now: i64) -> f32 {
+    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + ping_line(st, p, now).is_some() as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
 }
 fn plans_height(st: &State) -> f32 {
-    plans(st).map(|p| plan_height(p, utc(st))).sum()
+    plans(st).map(|p| plan_height(st, p, utc(st))).sum()
 }
 
 const TOKEN_TOOLS: [&str; 3] = ["Claude", "Codex", "Antigravity"];
@@ -656,6 +671,9 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     if p.spare > 0 {
         ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
+    }
+    if let Some((text, failed)) = ping_line(st, p, now) {
+        ui.text(&text, q.cut_top(LINE), 12.0, 400, if failed { c.bad } else { c.dim });
     }
 }
 
@@ -824,7 +842,7 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
-            let r = a.cut_top(plan_height(p, utc(st)));
+            let r = a.cut_top(plan_height(st, p, utc(st)));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
         }
         let th = tokens_height(st);

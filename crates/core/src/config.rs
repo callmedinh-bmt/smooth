@@ -303,6 +303,10 @@ pub struct Ai {
     pub codex: bool,
     /// Ask the Antigravity command line.
     pub antigravity: bool,
+    /// Send a message when a 5-hour limit starts over.
+    pub ping_claude: bool,
+    pub ping_codex: bool,
+    pub ping_antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -404,7 +408,21 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, antigravity: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            claude: true,
+            codex: true,
+            antigravity: true,
+            ping_claude: false,
+            ping_codex: false,
+            ping_antigravity: false,
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {
