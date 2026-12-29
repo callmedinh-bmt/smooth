@@ -239,6 +239,8 @@ pub enum Act {
     DockerBuildLogs(String),
     DockerExpand(String),
     DockerProject(String),
+    DockerStopProject(String),
+    DockerPrune(PruneKind),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,6 +248,12 @@ pub enum ContainerAction {
     Start,
     Stop,
     Restart,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PruneKind {
+    BuildCache,
+    System,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -271,6 +279,18 @@ pub struct DockerState {
     pub busy: HashMap<String, ContainerAction>,
     /// Error per container id with time recorded; expires in 10s.
     pub errors: HashMap<String, (String, Instant)>,
+    /// Project awaiting a second click for Stop all: (project name, time pressed); expires in 3s.
+    pub confirm_project: Option<(String, Instant)>,
+    /// Projects currently running `docker stop <ids...>`.
+    pub busy_projects: HashSet<String>,
+    /// Error per project with time recorded; expires in 10s.
+    pub project_errors: HashMap<String, (String, Instant)>,
+    /// Prune button awaiting a second click: (kind, time pressed); expires in 3s.
+    pub prune_confirm: Option<(PruneKind, Instant)>,
+    /// Locks both prune buttons while either prune command is running.
+    pub prune_busy: bool,
+    /// Last prune result or error: (message, is_error, time recorded); expires in 10s.
+    pub prune_note: Option<(String, bool, Instant)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

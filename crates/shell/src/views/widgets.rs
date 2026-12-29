@@ -785,8 +785,26 @@ fn docker_group_card_h(st: &State, g: &smooth_core::docker::Group) -> f32 {
     if stopped && !st.docker.open_projects.contains(&g.project) {
         return 42.0;
     }
+    let err_h = if st.docker.project_errors.contains_key(&g.project) { 17.0 } else { 0.0 };
     let rows_h: f32 = g.containers.iter().map(|c| docker_container_h(st, c)).sum();
-    DOCKER_CARD_PY * 2.0 + 18.0 + 2.0 + rows_h
+    DOCKER_CARD_PY * 2.0 + 22.0 + err_h + 2.0 + rows_h
+}
+
+fn docker_prune_warn(kind: PruneKind) -> &'static str {
+    match kind {
+        PruneKind::BuildCache => tr("Removes unused build cache; the next build will be slower"),
+        PruneKind::System => tr("Removes stopped containers, unused networks and dangling images"),
+    }
+}
+
+fn docker_prune_h(st: &State) -> f32 {
+    let mut h = 10.0 + 30.0;
+    if st.docker.prune_confirm.is_some() {
+        h += 6.0 + 32.0;
+    } else if st.docker.prune_note.is_some() {
+        h += 6.0 + 18.0;
+    }
+    h
 }
 
 fn docker_disk_line(d: &smooth_core::docker::Disk) -> String {
@@ -827,6 +845,7 @@ fn docker_body_h(st: &State) -> f32 {
     if st.docker.disk.as_ref().is_some_and(|d| !docker_disk_line(d).is_empty()) {
         h += 12.0 + 20.0;
     }
+    h += docker_prune_h(st);
     h
 }
 
@@ -908,6 +927,50 @@ fn docker_body(ui: &mut Ui, mut a: Rect) {
             ui.text(&line, a.cut_top(20.0).inset(2.0, 0.0), 12.0, 400, c.dim);
         }
     }
+    docker_prune_row(ui, a);
+}
+
+fn docker_bad_btn(ui: &mut Ui, r: Rect, label: &str, act: Act, disabled: bool) {
+    let q = (r.h / 2.0).min(14.0);
+    if disabled {
+        ui.p.fill(r, q, ui.c.bad.alpha(0.08));
+        ui.center(label, r.inset(8.0, 0.0), 13.0, 600, ui.c.bad.alpha(0.45));
+    } else {
+        ui.button(r, None, label, Kind::Bad, act);
+    }
+}
+
+fn docker_prune_row(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    a.cut_top(10.0);
+    let row = a.cut_top(30.0);
+    let cols = row.columns(2, 8.0);
+    let busy = st.docker.prune_busy;
+    let confirming = |k: PruneKind| st.docker.prune_confirm.as_ref().is_some_and(|(pk, at)| *pk == k && at.elapsed() < std::time::Duration::from_secs(3));
+    let cache_label = if busy {
+        tr("Cleaning…")
+    } else if confirming(PruneKind::BuildCache) {
+        tr("Prune?")
+    } else {
+        tr("Prune build cache")
+    };
+    let sys_label = if busy {
+        tr("Cleaning…")
+    } else if confirming(PruneKind::System) {
+        tr("Prune?")
+    } else {
+        tr("System prune")
+    };
+    docker_bad_btn(ui, cols[0], cache_label, Act::DockerPrune(PruneKind::BuildCache), busy);
+    docker_bad_btn(ui, cols[1], sys_label, Act::DockerPrune(PruneKind::System), busy);
+    if let Some((kind, _)) = st.docker.prune_confirm {
+        a.cut_top(6.0);
+        ui.para(docker_prune_warn(kind), a.cut_top(32.0).inset(2.0, 0.0), 11.5, c.warn);
+    } else if let Some((msg, is_err, _)) = &st.docker.prune_note {
+        a.cut_top(6.0);
+        let first = msg.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(msg.as_str());
+        ui.text(first, a.cut_top(18.0).inset(2.0, 0.0), 12.0, 400, if *is_err { c.bad } else { c.dim });
+    }
 }
 
 fn docker_build_card(ui: &mut Ui, r: Rect, e: &BuildEntry, now_utc: i64) {
@@ -975,14 +1038,34 @@ fn docker_group_card(ui: &mut Ui, r: Rect, g: &smooth_core::docker::Group) {
     }
 
     let mut q = r.inset(DOCKER_CARD_PX, DOCKER_CARD_PY);
-    let head = q.cut_top(18.0);
+    let mut head = q.cut_top(22.0);
     if stopped {
-        let mut h = head;
-        ui.right("▾", h.cut_right(16.0), 12.0, 400, c.dim);
-        ui.text(name, h, 12.0, 400, c.dim);
-        ui.spot(head, name, 6.0, Act::DockerProject(g.project.clone()));
-    } else {
+        ui.right("▾", head.cut_right(16.0), 12.0, 400, c.dim);
         ui.text(name, head, 12.0, 400, c.dim);
+        ui.spot(rect(r.x + DOCKER_CARD_PX, r.y + DOCKER_CARD_PY, r.w - DOCKER_CARD_PX * 2.0, 22.0), name, 6.0, Act::DockerProject(g.project.clone()));
+    } else {
+        let has_running = !g.project.is_empty() && g.containers.iter().any(|x| x.running());
+        if has_running {
+            let busy = st.docker.busy_projects.contains(&g.project);
+            let confirming = st.docker.confirm_project.as_ref().is_some_and(|(p, at)| *p == g.project && at.elapsed() < std::time::Duration::from_secs(3));
+            let (label, col) = if busy {
+                (tr("Stopping…"), c.dim)
+            } else if confirming {
+                (tr("Stop?"), c.warn)
+            } else {
+                (tr("Stop all"), c.text)
+            };
+            let w = (ui.p.measure(label, 11.5, 400) + 14.0).max(52.0);
+            let btn_h = 20.0;
+            let slot = head.cut_right(w);
+            docker_btn(ui, rect(slot.x, head.cy() - btn_h / 2.0, slot.w, btn_h), label, col, Act::DockerStopProject(g.project.clone()), tr("Stop all"), busy);
+            head.cut_right(6.0);
+        }
+        ui.text(name, head, 12.0, 400, c.dim);
+    }
+    if let Some((err, _)) = st.docker.project_errors.get(&g.project) {
+        let first = err.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(err.as_str());
+        ui.text(first, q.cut_top(17.0), 12.0, 400, c.bad);
     }
     q.cut_top(2.0);
     for ctr in &g.containers {

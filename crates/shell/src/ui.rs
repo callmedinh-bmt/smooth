@@ -194,6 +194,7 @@ pub enum Kind {
     Primary,
     Normal,
     Quiet,
+    Bad,
 }
 
 impl<'a, 'p> Ui<'a, 'p> {
@@ -248,6 +249,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Primary => (self.c.accent, self.c.on_accent),
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
+            Kind::Bad => (self.c.bad.alpha(0.18), self.c.bad),
         };
         let q = (r.h / 2.0).min(14.0);
         self.p.fill(r, q, bg);

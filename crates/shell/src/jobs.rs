@@ -79,6 +79,8 @@ pub enum Msg {
     DockerStep(String, smooth_core::docker::Step),
     DockerLogDone(String),
     DockerAction(String, crate::state::ContainerAction, Result<(), String>),
+    DockerStopProject(String, Result<(), String>),
+    DockerPrune(crate::state::PruneKind, Result<String, String>),
 }
 
 /// A way back to the interface's thread, which it wakes up.

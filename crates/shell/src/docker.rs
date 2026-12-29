@@ -1,6 +1,6 @@
 //! Runs `docker` commands away from the interface thread and streams build logs.
 use crate::jobs::{Link, Msg};
-use crate::state::ContainerAction;
+use crate::state::{ContainerAction, PruneKind};
 use smooth_core::docker;
 use smooth_platform::util::{self, thread};
 use std::collections::HashMap;
@@ -19,6 +19,7 @@ use windows::Win32::System::JobObjects::{
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+const PRUNE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Holds a Windows Job Object with `KILL_ON_JOB_CLOSE` so killing/dropping also terminates child processes (e.g. `docker-buildx.exe`).
 struct Job(HANDLE);
@@ -180,6 +181,39 @@ pub fn action(link: &Link, id: String, act: ContainerAction) {
             run(&[verb, &id]).map(|_| ())
         };
         link.send(Msg::DockerAction(id, act, res));
+    });
+}
+
+fn reclaimed_line(out: &str) -> Option<String> {
+    out.lines().map(str::trim).find(|l| l.starts_with("Total reclaimed space") || l.starts_with("Total")).map(str::to_string)
+}
+
+pub fn stop_project(link: &Link, project: String, ids: Vec<String>) {
+    let link = link.clone();
+    thread("docker stop project", move || {
+        let res = if ids.is_empty() || !ids.iter().all(|id| docker::safe_arg(id)) {
+            Err("invalid container id".to_string())
+        } else {
+            let mut args = Vec::with_capacity(ids.len() + 1);
+            args.push("stop");
+            for id in &ids {
+                args.push(id.as_str());
+            }
+            run(&args).map(|_| ())
+        };
+        link.send(Msg::DockerStopProject(project, res));
+    });
+}
+
+pub fn prune(link: &Link, kind: PruneKind) {
+    let link = link.clone();
+    thread("docker prune", move || {
+        let args: &[&str] = match kind {
+            PruneKind::BuildCache => &["builder", "prune", "-f"],
+            PruneKind::System => &["system", "prune", "-f"],
+        };
+        let res = run_cmd("docker", args, PRUNE_TIMEOUT).map(|out| reclaimed_line(&out).unwrap_or_else(|| first_line(&out)));
+        link.send(Msg::DockerPrune(kind, res));
     });
 }
 
@@ -383,5 +417,12 @@ mod tests {
     fn first_line_skips_blank_lines() {
         assert_eq!(first_line("\r\n  \n  permission denied  \nmore"), "permission denied");
         assert_eq!(first_line("   "), "");
+    }
+
+    #[test]
+    fn reclaimed_line_picks_total_summary() {
+        assert_eq!(reclaimed_line("Deleted Networks:\nnet1\n\nTotal reclaimed space: 1.24GB\n"), Some("Total reclaimed space: 1.24GB".into()));
+        assert_eq!(reclaimed_line("ID\tSIZE\nabc\t10MB\nTotal:\t10MB\n"), Some("Total:\t10MB".into()));
+        assert_eq!(reclaimed_line("no summary here\n"), None);
     }
 }

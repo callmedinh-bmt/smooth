@@ -447,6 +447,8 @@ impl App {
                 }
                 self.dirty |= topic::DOCKER;
             }
+            Act::DockerStopProject(project) => self.docker_stop_project(project),
+            Act::DockerPrune(kind) => self.docker_prune(kind),
         }
     }
 
@@ -470,6 +472,46 @@ impl App {
         self.st.docker.busy.insert(id.clone(), action);
         self.dirty |= topic::DOCKER;
         crate::docker::action(&self.link, id, action);
+    }
+
+    fn docker_stop_project(&mut self, project: String) {
+        if project.is_empty() || self.st.docker.busy_projects.contains(&project) {
+            return;
+        }
+        let ids: Vec<String> = self.st.docker.containers.iter().filter(|c| c.project == project && c.running() && smooth_core::docker::safe_arg(&c.id)).map(|c| c.id.clone()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let confirmed = self.st.docker.confirm_project.as_ref().is_some_and(|(p, at)| *p == project && at.elapsed() < Duration::from_secs(3));
+        if !confirmed {
+            self.st.docker.confirm_project = Some((project, Instant::now()));
+            self.dirty |= topic::DOCKER;
+            self.schedule_docker_clean();
+            return;
+        }
+        self.st.docker.confirm_project = None;
+        self.st.docker.project_errors.remove(&project);
+        self.st.docker.busy_projects.insert(project.clone());
+        self.dirty |= topic::DOCKER;
+        crate::docker::stop_project(&self.link, project, ids);
+    }
+
+    fn docker_prune(&mut self, kind: PruneKind) {
+        if self.st.docker.prune_busy {
+            return;
+        }
+        let confirmed = self.st.docker.prune_confirm.as_ref().is_some_and(|(k, at)| *k == kind && at.elapsed() < Duration::from_secs(3));
+        if !confirmed {
+            self.st.docker.prune_confirm = Some((kind, Instant::now()));
+            self.dirty |= topic::DOCKER;
+            self.schedule_docker_clean();
+            return;
+        }
+        self.st.docker.prune_confirm = None;
+        self.st.docker.prune_note = None;
+        self.st.docker.prune_busy = true;
+        self.dirty |= topic::DOCKER;
+        crate::docker::prune(&self.link, kind);
     }
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {

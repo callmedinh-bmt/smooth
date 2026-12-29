@@ -1379,8 +1379,13 @@ impl App {
                             self.st.docker.builds.clear();
                             self.st.docker.usage.clear();
                             self.st.docker.confirm = None;
+                            self.st.docker.confirm_project = None;
                             self.st.docker.busy.clear();
+                            self.st.docker.busy_projects.clear();
                             self.st.docker.errors.clear();
+                            self.st.docker.project_errors.clear();
+                            self.st.docker.prune_confirm = None;
+                            self.st.docker.prune_note = None;
                             self.docker_logs.stop_all();
                             self.cancel(Tick::DockerBuilds);
                             self.cancel(Tick::DockerStats);
@@ -1451,6 +1456,48 @@ impl App {
                         self.schedule_docker_clean();
                     }
                 }
+                self.dirty |= topic::DOCKER;
+            }
+            Msg::DockerStopProject(project, res) => {
+                self.st.docker.busy_projects.remove(&project);
+                match res {
+                    Ok(()) => {
+                        self.st.docker.project_errors.remove(&project);
+                        if self.docker_on() {
+                            if self.docker_ps_busy {
+                                self.docker_ps_again = true;
+                            } else {
+                                self.later(Tick::DockerPs, 0);
+                            }
+                        }
+                    }
+                    Err(msg) => {
+                        self.st.docker.project_errors.insert(project, (msg, Instant::now()));
+                        self.schedule_docker_clean();
+                    }
+                }
+                self.dirty |= topic::DOCKER;
+            }
+            Msg::DockerPrune(_kind, res) => {
+                self.st.docker.prune_busy = false;
+                match res {
+                    Ok(summary) => {
+                        self.st.docker.prune_note = Some((summary, false, Instant::now()));
+                        self.st.docker.disk_at = None;
+                        if self.docker_on() && self.st.docker.up == Some(true) {
+                            self.request_docker_disk();
+                            if self.docker_ps_busy {
+                                self.docker_ps_again = true;
+                            } else {
+                                self.later(Tick::DockerPs, 0);
+                            }
+                        }
+                    }
+                    Err(msg) => {
+                        self.st.docker.prune_note = Some((msg, true, Instant::now()));
+                    }
+                }
+                self.schedule_docker_clean();
                 self.dirty |= topic::DOCKER;
             }
         }
@@ -2645,7 +2692,19 @@ impl App {
         if let Some((_, _, at)) = &self.st.docker.confirm {
             bump(*at + Duration::from_secs(3));
         }
+        if let Some((_, at)) = &self.st.docker.confirm_project {
+            bump(*at + Duration::from_secs(3));
+        }
+        if let Some((_, at)) = &self.st.docker.prune_confirm {
+            bump(*at + Duration::from_secs(3));
+        }
         for (_, at) in self.st.docker.errors.values() {
+            bump(*at + Duration::from_secs(10));
+        }
+        for (_, at) in self.st.docker.project_errors.values() {
+            bump(*at + Duration::from_secs(10));
+        }
+        if let Some((_, _, at)) = &self.st.docker.prune_note {
             bump(*at + Duration::from_secs(10));
         }
         for e in &self.st.docker.builds {
@@ -2664,9 +2723,24 @@ impl App {
             self.st.docker.confirm = None;
             changed = true;
         }
+        if self.st.docker.confirm_project.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(3)) {
+            self.st.docker.confirm_project = None;
+            changed = true;
+        }
+        if self.st.docker.prune_confirm.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(3)) {
+            self.st.docker.prune_confirm = None;
+            changed = true;
+        }
         let before_err = self.st.docker.errors.len();
         self.st.docker.errors.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
         changed |= self.st.docker.errors.len() != before_err;
+        let before_perr = self.st.docker.project_errors.len();
+        self.st.docker.project_errors.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
+        changed |= self.st.docker.project_errors.len() != before_perr;
+        if self.st.docker.prune_note.as_ref().is_some_and(|(_, _, at)| at.elapsed() >= Duration::from_secs(10)) {
+            self.st.docker.prune_note = None;
+            changed = true;
+        }
         let before_b = self.st.docker.builds.len();
         self.st.docker.builds.retain(|e| e.ended_at.is_none_or(|at| at.elapsed() < Duration::from_secs(60)));
         changed |= self.st.docker.builds.len() != before_b;
