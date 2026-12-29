@@ -72,6 +72,13 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    DockerPs(Result<Vec<smooth_core::docker::Container>, String>),
+    DockerStats(Result<Vec<smooth_core::docker::Usage>, String>),
+    DockerBuilds(Result<Vec<smooth_core::docker::Build>, String>),
+    DockerDisk(Result<Option<smooth_core::docker::Disk>, String>),
+    DockerStep(String, smooth_core::docker::Step),
+    DockerLogDone(String),
+    DockerAction(String, crate::state::ContainerAction, Result<(), String>),
 }
 
 /// A way back to the interface's thread, which it wakes up.

@@ -139,6 +139,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
+        Island::Docker => w("Docker"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),

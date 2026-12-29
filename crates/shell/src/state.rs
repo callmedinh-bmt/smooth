@@ -234,6 +234,43 @@ pub enum Act {
     Quit,
     RestartExplorer,
     SpeedTest,
+    DockerContainer(String, ContainerAction),
+    DockerLogs(String),
+    DockerBuildLogs(String),
+    DockerExpand(String),
+    DockerProject(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContainerAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuildEntry {
+    pub build: smooth_core::docker::Build,
+    pub step: Option<smooth_core::docker::Step>,
+    /// When the build was first observed as finished or failed; kept for 60s.
+    pub ended_at: Option<Instant>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DockerState {
+    pub up: Option<bool>,
+    pub containers: Vec<smooth_core::docker::Container>,
+    pub usage: Vec<smooth_core::docker::Usage>,
+    pub builds: Vec<BuildEntry>,
+    pub disk: Option<smooth_core::docker::Disk>,
+    pub disk_at: Option<Instant>,
+    pub open_projects: HashSet<String>,
+    pub expanded: Option<String>,
+    /// Button awaiting a second click: (container id, action, time pressed); expires in 3s.
+    pub confirm: Option<(String, ContainerAction, Instant)>,
+    pub busy: HashMap<String, ContainerAction>,
+    /// Error per container id with time recorded; expires in 10s.
+    pub errors: HashMap<String, (String, Instant)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -420,6 +457,7 @@ pub struct State {
     pub stash: Stash,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
+    pub docker: DockerState,
     pub pinged: smooth_core::ping::Marks,
     pub spent: Option<smooth_core::tokens::Spent>,
     pub spent_span: usize,
@@ -510,6 +548,7 @@ impl State {
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],
+            docker: DockerState::default(),
             pinged: Default::default(),
             spent: None,
             spent_span: 0,

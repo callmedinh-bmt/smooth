@@ -434,7 +434,47 @@ impl App {
                     jobs::speed_test(&self.link);
                 }
             }
+            Act::DockerContainer(id, action) => self.docker_container(id, action),
+            Act::DockerLogs(id) => crate::docker::open_container_logs(&id),
+            Act::DockerBuildLogs(reference) => crate::docker::open_build_logs(&reference),
+            Act::DockerExpand(id) => {
+                self.st.docker.expanded = if self.st.docker.expanded.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+                self.dirty |= topic::DOCKER;
+            }
+            Act::DockerProject(project) => {
+                if !self.st.docker.open_projects.remove(&project) {
+                    self.st.docker.open_projects.insert(project);
+                }
+                self.dirty |= topic::DOCKER;
+            }
         }
+    }
+
+    fn docker_container(&mut self, id: String, action: ContainerAction) {
+        if !smooth_core::docker::safe_arg(&id) || self.st.docker.busy.contains_key(&id) {
+            return;
+        }
+        if matches!(action, ContainerAction::Stop | ContainerAction::Restart) {
+            let confirmed = self
+                .st
+                .docker
+                .confirm
+                .as_ref()
+                .is_some_and(|(cid, act, at)| *cid == id && *act == action && at.elapsed() < Duration::from_secs(3));
+            if !confirmed {
+                self.st.docker.confirm = Some((id, action, Instant::now()));
+                self.dirty |= topic::DOCKER;
+                self.schedule_docker_clean();
+                return;
+            }
+        }
+        if self.st.docker.confirm.as_ref().is_some_and(|(cid, _, _)| *cid == id) {
+            self.st.docker.confirm = None;
+        }
+        self.st.docker.errors.remove(&id);
+        self.st.docker.busy.insert(id.clone(), action);
+        self.dirty |= topic::DOCKER;
+        crate::docker::action(&self.link, id, action);
     }
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {

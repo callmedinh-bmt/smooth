@@ -72,6 +72,10 @@ pub enum Tick {
     Limits,
     /// Shake and flash the AI limits island while a critical limit is unacknowledged.
     Alarm,
+    DockerPs,
+    DockerBuilds,
+    DockerStats,
+    DockerClean,
     Agents,
     /// Is there a new version?
     Update,
@@ -177,6 +181,13 @@ pub struct App {
     agents_at: Option<(u64, std::time::SystemTime)>,
     /// When token usage was last scanned.
     spent_at: Option<Instant>,
+    docker_ps_busy: bool,
+    docker_stats_busy: bool,
+    docker_stats_at: Option<Instant>,
+    docker_builds_busy: bool,
+    docker_disk_busy: bool,
+    docker_fails: u8,
+    docker_logs: crate::docker::BuildLogs,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -301,6 +312,13 @@ impl App {
             alarm: usage::Alarm::default(),
             agents_at: None,
             spent_at: None,
+            docker_ps_busy: false,
+            docker_stats_busy: false,
+            docker_stats_at: None,
+            docker_builds_busy: false,
+            docker_disk_busy: false,
+            docker_fails: 0,
+            docker_logs: crate::docker::BuildLogs::default(),
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -532,6 +550,43 @@ impl App {
         } else if !want_alarm {
             self.cancel(Tick::Alarm);
         }
+        if !self.docker_on() {
+            for t in [Tick::DockerPs, Tick::DockerBuilds, Tick::DockerStats, Tick::DockerClean] {
+                self.cancel(t);
+            }
+            self.docker_logs.stop_all();
+        } else if self.st.docker.up == Some(false) {
+            self.docker_logs.stop_all();
+            self.cancel(Tick::DockerBuilds);
+            self.cancel(Tick::DockerStats);
+            if !self.docker_ps_busy && !self.waiting(Tick::DockerPs) {
+                self.after(Tick::DockerPs, 30_000);
+            }
+        } else {
+            if !self.docker_ps_busy && !self.waiting(Tick::DockerPs) {
+                let wait = if self.st.docker.up.is_none() {
+                    0
+                } else if self.docker_open() {
+                    3_000
+                } else {
+                    10_000
+                };
+                self.after(Tick::DockerPs, wait);
+            }
+            if self.st.docker.up == Some(true) && !self.docker_builds_busy && !self.waiting(Tick::DockerBuilds) {
+                self.after(Tick::DockerBuilds, 0);
+            }
+            if self.docker_open() && self.st.docker.up == Some(true) {
+                if !self.docker_stats_busy && !self.waiting(Tick::DockerStats) {
+                    let wait = self
+                        .docker_stats_at
+                        .map_or(0, |t| 3_000u64.saturating_sub(t.elapsed().as_millis() as u64));
+                    self.after(Tick::DockerStats, wait);
+                }
+            } else {
+                self.cancel(Tick::DockerStats);
+            }
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -717,6 +772,25 @@ impl App {
                     self.after(Tick::Alarm, 5000);
                 }
             }
+            Tick::DockerPs => {
+                if self.docker_on() && !self.docker_ps_busy {
+                    self.docker_ps_busy = true;
+                    crate::docker::ps(&self.link);
+                }
+            }
+            Tick::DockerBuilds => {
+                if self.docker_on() && self.st.docker.up != Some(false) && !self.docker_builds_busy {
+                    self.docker_builds_busy = true;
+                    crate::docker::builds(&self.link);
+                }
+            }
+            Tick::DockerStats => {
+                if self.docker_on() && self.docker_open() && self.st.docker.up == Some(true) && !self.docker_stats_busy {
+                    self.docker_stats_busy = true;
+                    crate::docker::stats(&self.link);
+                }
+            }
+            Tick::DockerClean => self.clean_docker(),
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
                 if now != self.agents_at {
@@ -1247,6 +1321,114 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::DockerPs(res) => {
+                self.docker_ps_busy = false;
+                if !self.docker_on() {
+                    return;
+                }
+                match res {
+                    Ok(list) => {
+                        self.docker_fails = 0;
+                        let was_up = self.st.docker.up;
+                        self.st.docker.up = Some(true);
+                        self.st.docker.containers = list;
+                        self.dirty |= topic::DOCKER;
+                        if was_up != Some(true) {
+                            if !self.docker_builds_busy {
+                                self.later(Tick::DockerBuilds, 0);
+                            }
+                            if self.docker_open() {
+                                if !self.docker_stats_busy {
+                                    self.later(Tick::DockerStats, 0);
+                                }
+                                self.request_docker_disk();
+                            }
+                        }
+                        self.later(Tick::DockerPs, if self.docker_open() { 3_000 } else { 10_000 });
+                    }
+                    Err(_) => {
+                        if self.st.docker.up == Some(true) && self.docker_fails == 0 {
+                            // Keep previous readings once before reporting Docker as off.
+                            self.docker_fails = 1;
+                            self.later(Tick::DockerPs, if self.docker_open() { 3_000 } else { 10_000 });
+                        } else {
+                            self.docker_fails = 0;
+                            self.st.docker.up = Some(false);
+                            self.docker_logs.stop_all();
+                            self.cancel(Tick::DockerBuilds);
+                            self.cancel(Tick::DockerStats);
+                            self.dirty |= topic::DOCKER;
+                            self.later(Tick::DockerPs, 30_000);
+                        }
+                    }
+                }
+            }
+            Msg::DockerStats(res) => {
+                self.docker_stats_busy = false;
+                self.docker_stats_at = Some(Instant::now());
+                if let Ok(list) = res {
+                    self.st.docker.usage = list;
+                    self.dirty |= topic::DOCKER;
+                }
+                if self.docker_on() && self.docker_open() && self.st.docker.up == Some(true) {
+                    self.later(Tick::DockerStats, 3_000);
+                }
+            }
+            Msg::DockerBuilds(res) => {
+                self.docker_builds_busy = false;
+                if !self.docker_on() || self.st.docker.up == Some(false) {
+                    self.docker_logs.stop_all();
+                    return;
+                }
+                if let Ok(list) = res {
+                    self.merge_docker_builds(list);
+                    let running: Vec<&str> = self
+                        .st
+                        .docker
+                        .builds
+                        .iter()
+                        .filter(|e| e.build.outcome == smooth_core::docker::Outcome::Running)
+                        .map(|e| e.build.reference.as_str())
+                        .collect();
+                    self.docker_logs.sync(&running, &self.link);
+                    self.schedule_docker_clean();
+                    self.dirty |= topic::DOCKER;
+                }
+                self.later(Tick::DockerBuilds, 5_000);
+            }
+            Msg::DockerDisk(res) => {
+                self.docker_disk_busy = false;
+                if let Ok(disk) = res {
+                    self.st.docker.disk = disk;
+                    self.st.docker.disk_at = Some(Instant::now());
+                    self.dirty |= topic::DOCKER;
+                }
+            }
+            Msg::DockerStep(reference, step) => {
+                if let Some(entry) = self.st.docker.builds.iter_mut().find(|e| e.build.reference == reference) {
+                    entry.step = Some(step);
+                    self.dirty |= topic::DOCKER;
+                }
+            }
+            Msg::DockerLogDone(reference) => {
+                self.docker_logs.finished(&reference);
+            }
+            Msg::DockerAction(id, _action, res) => {
+                self.st.docker.busy.remove(&id);
+                match res {
+                    Ok(()) => {
+                        self.st.docker.errors.remove(&id);
+                        if self.docker_on() {
+                            self.later(Tick::DockerPs, 0);
+                        }
+                    }
+                    Err(msg) => {
+                        self.st.docker.errors.insert(id, (msg, Instant::now()));
+                        self.schedule_docker_clean();
+                    }
+                }
+                self.dirty |= topic::DOCKER;
+            }
         }
     }
 
@@ -1819,6 +2001,22 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
+            What::Widget(Island::Docker) => {
+                if self.docker_on() {
+                    if !self.docker_ps_busy {
+                        self.later(Tick::DockerPs, 0);
+                    }
+                    if self.st.docker.up == Some(true) {
+                        if !self.docker_stats_busy {
+                            let wait = self
+                                .docker_stats_at
+                                .map_or(0, |t| 3_000u64.saturating_sub(t.elapsed().as_millis() as u64));
+                            self.later(Tick::DockerStats, wait);
+                        }
+                        self.request_docker_disk();
+                    }
+                }
+            }
             What::Settings(_) => {
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
@@ -1836,6 +2034,9 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        if p.what == What::Widget(Island::Docker) {
+            self.cancel(Tick::DockerStats);
+        }
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -2294,6 +2495,20 @@ impl App {
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }
+        let docker_was = was.bar.order.contains(&Island::Docker);
+        let docker_now = now.bar.order.contains(&Island::Docker);
+        if docker_now && !docker_was {
+            self.docker_fails = 0;
+            self.later(Tick::DockerPs, 0);
+            if self.st.docker.up == Some(true) {
+                self.later(Tick::DockerBuilds, 0);
+            }
+        } else if !docker_now && docker_was {
+            for t in [Tick::DockerPs, Tick::DockerBuilds, Tick::DockerStats, Tick::DockerClean] {
+                self.cancel(t);
+            }
+            self.docker_logs.stop_all();
+        }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
@@ -2330,6 +2545,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.docker_logs.stop_all();
         self.screen_time();
         self.save();
         audio::stop_listening();
@@ -2349,6 +2565,96 @@ impl App {
     /// Whose keyboard it was before a panel took it, or 0.
     pub fn before(&self) -> isize {
         self.before
+    }
+
+    pub fn docker_on(&self) -> bool {
+        self.st.cfg.bar.order.contains(&Island::Docker)
+    }
+    fn docker_open(&self) -> bool {
+        self.panel() == Some(&What::Widget(Island::Docker))
+    }
+    fn request_docker_disk(&mut self) {
+        let stale = self.st.docker.disk_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(300));
+        if stale && !self.docker_disk_busy {
+            self.docker_disk_busy = true;
+            crate::docker::disk(&self.link);
+        }
+    }
+    fn merge_docker_builds(&mut self, incoming: Vec<smooth_core::docker::Build>) {
+        use smooth_core::docker::Outcome;
+        let now_unix = util::now();
+        let now = Instant::now();
+        let keep = Duration::from_secs(60);
+        let prev: HashMap<String, BuildEntry> = self
+            .st
+            .docker
+            .builds
+            .drain(..)
+            .map(|e| (e.build.reference.clone(), e))
+            .collect();
+        let mut next = Vec::new();
+        for b in incoming {
+            match prev.get(&b.reference) {
+                Some(old) if b.outcome == Outcome::Running => {
+                    next.push(BuildEntry { build: b, step: old.step.clone(), ended_at: None });
+                }
+                Some(old) => {
+                    let ended = old.ended_at.unwrap_or(now);
+                    if ended.elapsed() < keep {
+                        next.push(BuildEntry { build: b, step: old.step.clone(), ended_at: Some(ended) });
+                    }
+                }
+                None if b.outcome == Outcome::Running => {
+                    next.push(BuildEntry { build: b, step: None, ended_at: None });
+                }
+                None if b.completed > 0 && (now_unix - b.completed) < 60 => {
+                    let age = (now_unix - b.completed).max(0) as u64;
+                    let ended = now.checked_sub(Duration::from_secs(age)).unwrap_or(now);
+                    next.push(BuildEntry { build: b, step: None, ended_at: Some(ended) });
+                }
+                None => {}
+            }
+        }
+        self.st.docker.builds = next;
+    }
+    pub fn schedule_docker_clean(&mut self) {
+        let now = Instant::now();
+        let mut earliest: Option<Instant> = None;
+        let mut bump = |at: Instant| {
+            earliest = Some(earliest.map_or(at, |e| e.min(at)));
+        };
+        if let Some((_, _, at)) = &self.st.docker.confirm {
+            bump(*at + Duration::from_secs(3));
+        }
+        for (_, at) in self.st.docker.errors.values() {
+            bump(*at + Duration::from_secs(10));
+        }
+        for e in &self.st.docker.builds {
+            if let Some(at) = e.ended_at {
+                bump(at + Duration::from_secs(60));
+            }
+        }
+        self.cancel(Tick::DockerClean);
+        if let Some(when) = earliest {
+            self.at(Tick::DockerClean, when.max(now));
+        }
+    }
+    fn clean_docker(&mut self) {
+        let mut changed = false;
+        if self.st.docker.confirm.as_ref().is_some_and(|(_, _, at)| at.elapsed() >= Duration::from_secs(3)) {
+            self.st.docker.confirm = None;
+            changed = true;
+        }
+        let before_err = self.st.docker.errors.len();
+        self.st.docker.errors.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
+        changed |= self.st.docker.errors.len() != before_err;
+        let before_b = self.st.docker.builds.len();
+        self.st.docker.builds.retain(|e| e.ended_at.is_none_or(|at| at.elapsed() < Duration::from_secs(60)));
+        changed |= self.st.docker.builds.len() != before_b;
+        if changed {
+            self.dirty |= topic::DOCKER;
+        }
+        self.schedule_docker_clean();
     }
 }
 
