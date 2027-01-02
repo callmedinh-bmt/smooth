@@ -17,6 +17,8 @@ those who use Smooth: what they will notice, in plain words.
   for today, the last 7 days, the last 30 or all time.
 - Smooth can send "hi" by itself when a 5-hour limit starts over, so the next window begins right away. Switch it on for
   Claude, Codex or Antigravity under Settings → AI limits.
+- AI limits are read again every five seconds, and at once when you open the panel. Before, Antigravity and your own
+  addresses could be five minutes behind.
 
 ## 0.6.0
 

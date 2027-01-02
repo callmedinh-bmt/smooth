@@ -760,15 +760,17 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                // Only the panel shows the tokens, and counting them means going through a lot of files;
-                // still scan once a day while the island is on the bar so logs deleted later are kept.
+                // Only the panel shows the tokens, and counting them means going through a lot of files, so
+                // they keep to a slower pace than the limits; once a day while only the island is on the
+                // bar, so logs deleted later are kept.
                 let open = self.panel() == Some(&What::Widget(Island::Ai));
-                let due = self.spent_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(24 * 3600));
-                if open || (due && self.st.cfg.bar.order.contains(&Island::Ai)) {
+                let shown = open || self.st.cfg.bar.order.contains(&Island::Ai);
+                let every = Duration::from_secs(if open { 60 } else { 24 * 3600 });
+                if shown && self.spent_at.is_none_or(|t| t.elapsed() >= every) {
                     self.spent_at = Some(Instant::now());
                     jobs::spent(&self.link, &self.st.cfg.ai);
                 }
-                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                self.after(Tick::Limits, if shown { 5_000 } else { 600_000 });
             }
             Tick::Alarm => {
                 if !self.motion.reduced && self.alarm_rings() {
@@ -2071,6 +2073,8 @@ impl App {
                 let shown: Vec<(&str, usage::Window)> = crate::views::bar::on_bar(&self.st).map(|(p, w)| (p.id.as_str(), w)).collect();
                 self.alarm.acknowledge(&shown, util::now());
                 self.cancel(Tick::Alarm);
+                // Opening the panel reads everything again, the tokens too.
+                self.spent_at = None;
                 self.after(Tick::Limits, 0);
             }
             What::Widget(Island::ScreenTime) => {

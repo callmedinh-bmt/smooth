@@ -480,6 +480,9 @@ pub fn spent(link: &Link, cfg: &smooth_core::config::Ai) {
 pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
+        // A slow command or address must not pile up a thread on every tick.
+        static BUSY: Mutex<()> = Mutex::new(());
+        let Ok(_busy) = BUSY.try_lock() else { return };
         let f = claude_file();
         let app = claude_app_file();
         let claude = app.is_some();
@@ -535,16 +538,20 @@ fn antigravity_exe() -> Option<PathBuf> {
     let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("agy").join("bin").join("agy.exe");
     p.is_file().then_some(p)
 }
-/// Asks `agy usage` at most every five minutes, keeping the last good reading on error or empty output.
+/// How long an answer counts as new: just under the five seconds between two looks at the limits.
+const FRESH: Duration = Duration::from_secs(4);
+/// Asks `agy usage` at most every few seconds, keeping the last good reading on error or empty output.
 fn antigravity(exe: &std::path::Path) -> Vec<Plan> {
     static KEPT: Mutex<Option<(Instant, Vec<Plan>)>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap();
-    if let Some((_, plans)) = kept.as_ref().filter(|(at, _)| at.elapsed().as_secs() < 290) {
+    if let Some((_, plans)) = kept.as_ref().filter(|(at, _)| at.elapsed() < FRESH) {
         return plans.clone();
     }
+    // Aged from the question, not the answer, or a slow one would skip every other look.
+    let asked = Instant::now();
     let fresh = run_antigravity(exe).map(|out| usage::antigravity(&out, os::util::now())).unwrap_or_default();
     let plans = if fresh.is_empty() { kept.as_ref().map(|(_, old)| old.clone()).unwrap_or_default() } else { fresh };
-    *kept = Some((Instant::now(), plans.clone()));
+    *kept = Some((asked, plans.clone()));
     plans
 }
 fn run_antigravity(exe: &std::path::Path) -> Option<String> {
@@ -581,16 +588,17 @@ fn run_antigravity(exe: &std::path::Path) -> Option<String> {
     let buf = rx.recv_timeout(Duration::from_secs(2)).ok()?;
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
-/// A page, asked for at most every five minutes.
+/// A page, asked for at most every few seconds.
 fn fetched(url: &str) -> String {
     static KEPT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
     let mut kept = KEPT.lock().unwrap();
-    if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
+    if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed() < FRESH) {
         return k.2.clone();
     }
+    let asked = Instant::now();
     let text = os::web::get(url).unwrap_or_default();
     kept.retain(|k| k.0 != url);
-    kept.push((url.into(), Instant::now(), text.clone()));
+    kept.push((url.into(), asked, text.clone()));
     text
 }
 type Dated = (std::time::SystemTime, PathBuf);
@@ -696,11 +704,27 @@ mod tests {
         let out = run_antigravity(&ok.0).expect("small stdout should succeed");
         assert!(out.contains("Gemini Models\tWeekly Limit Remaining\t64%"), "{out:?}");
 
-        // Cache keeps the last good reading within the 290s window even if a later call fails.
+        let updated = write_cmd("updated", "@echo Gemini Models\tWeekly Limit Remaining\t42%%\t2027-01-03T05:50:20Z\r\n");
+
+        // Cache returns the previous reading within FRESH even when the command output changes.
         let cached = antigravity(&ok.0);
         assert_eq!(cached.len(), 1);
         assert_eq!(cached[0].id, "antigravity-gemini");
+        assert_eq!(cached[0].windows[0].used, 36.0);
+        assert_eq!(antigravity(&updated.0), cached);
         assert_eq!(antigravity(&missing), cached);
+
+        // After FRESH elapses, a newer output replaces the cached reading.
+        std::thread::sleep(FRESH + Duration::from_millis(200));
+        let refreshed = antigravity(&updated.0);
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0].id, "antigravity-gemini");
+        assert_eq!(refreshed[0].windows[0].used, 58.0);
+        assert_ne!(refreshed, cached);
+
+        // After FRESH elapses, a failing command keeps the last good reading.
+        std::thread::sleep(FRESH + Duration::from_millis(200));
+        assert_eq!(antigravity(&fail.0), refreshed);
     }
 
     #[test]
